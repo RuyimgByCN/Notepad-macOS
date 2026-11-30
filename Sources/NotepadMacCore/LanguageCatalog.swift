@@ -39,6 +39,9 @@ public struct LanguageDefinition: Equatable, Identifiable, Sendable {
     public let wordStyles: [LanguageWordStyle]
     /// UDL only: maps Scintilla style ID → nesting bitmask (sent via SCI_SETPROPERTY "userDefine.nesting.XX").
     public let nestingProperties: [Int: Int]
+    /// Nil for built-in languages. Light UDLs use false.
+    public let userDefinedDarkModeTheme: Bool?
+    public let userDefinedStyles: [LexerStyle]
 
     public var id: String { name }
 
@@ -55,7 +58,9 @@ public struct LanguageDefinition: Equatable, Identifiable, Sendable {
         blockCommentEnd: String? = nil,
         keywordGroups: [String: [String]] = [:],
         wordStyles: [LanguageWordStyle] = [],
-        nestingProperties: [Int: Int] = [:]
+        nestingProperties: [Int: Int] = [:],
+        userDefinedDarkModeTheme: Bool? = nil,
+        userDefinedStyles: [LexerStyle] = []
     ) {
         self.name = name
         self.displayName = displayName ?? LanguageDefinition.defaultDisplayName(for: name)
@@ -66,6 +71,8 @@ public struct LanguageDefinition: Equatable, Identifiable, Sendable {
         self.keywordGroups = keywordGroups
         self.wordStyles = wordStyles
         self.nestingProperties = nestingProperties
+        self.userDefinedDarkModeTheme = userDefinedDarkModeTheme
+        self.userDefinedStyles = userDefinedStyles
     }
 
     public static let plainText = LanguageDefinition(name: "normal", displayName: "Plain Text", extensions: ["txt"])
@@ -200,6 +207,7 @@ public struct LanguageCatalog: Sendable {
 
     private let byName: [String: LanguageDefinition]
     private let byExtension: [String: LanguageDefinition]
+    private let userDefinedLanguages: [LanguageDefinition]
 
     public var defaultLanguage: LanguageDefinition {
         language(named: "normal") ?? .plainText
@@ -208,6 +216,7 @@ public struct LanguageCatalog: Sendable {
     public init(languages: [LanguageDefinition]) {
         let normalized = Self.deduplicatedByName(languages.isEmpty ? [.plainText] : languages)
         self.languages = normalized
+        self.userDefinedLanguages = normalized.filter { $0.userDefinedDarkModeTheme != nil }
 
         var nameIndex: [String: LanguageDefinition] = [:]
         for language in normalized {
@@ -216,7 +225,7 @@ public struct LanguageCatalog: Sendable {
         self.byName = nameIndex
 
         var extensionIndex: [String: LanguageDefinition] = [:]
-        for language in normalized {
+        for language in normalized where language.userDefinedDarkModeTheme == nil {
             for ext in language.extensions {
                 guard let normalizedExtension = UserDefinedLanguage.normalizedExtension(ext) else { continue }
                 extensionIndex[normalizedExtension] = language
@@ -229,14 +238,20 @@ public struct LanguageCatalog: Sendable {
         byName[Self.normalizedNameKey(name)]
     }
 
-    public func language(for fileExtension: String) -> LanguageDefinition? {
+    public func language(for fileExtension: String, isDarkMode: Bool = false) -> LanguageDefinition? {
         guard let normalizedExtension = UserDefinedLanguage.normalizedExtension(fileExtension) else {
             return nil
         }
-        return byExtension[normalizedExtension]
+        return userDefinedLanguage(for: normalizedExtension, isDarkMode: isDarkMode) ?? byExtension[normalizedExtension]
     }
 
-    public func detect(url: URL?) -> LanguageDefinition {
+    public func detect(url: URL?, isDarkMode: Bool = false) -> LanguageDefinition {
+        let ext = url?.pathExtension.lowercased() ?? ""
+        if !ext.isEmpty, let match = userDefinedLanguage(
+            for: ext, filename: url?.lastPathComponent.lowercased(), isDarkMode: isDarkMode
+        ) {
+            return match
+        }
         // 1. Try filename-based detection first for special files (Makefile, Dockerfile, CMakeLists.txt, etc.)
         //    This takes priority over generic extensions like .txt
         if let filename = url?.lastPathComponent, !filename.isEmpty {
@@ -245,11 +260,20 @@ public struct LanguageCatalog: Sendable {
             }
         }
         // 2. Try extension-based detection
-        if let ext = url?.pathExtension, !ext.isEmpty,
-           let match = language(for: ext) {
+        if let match = byExtension[ext] {
             return match
         }
         return defaultLanguage
+    }
+
+    private func userDefinedLanguage(for ext: String, filename: String? = nil, isDarkMode: Bool) -> LanguageDefinition? {
+        var fallback: LanguageDefinition?
+        for language in userDefinedLanguages {
+            guard language.extensions.contains(ext) || filename.map(language.extensions.contains) == true else { continue }
+            if language.userDefinedDarkModeTheme == isDarkMode { return language }
+            fallback = language
+        }
+        return fallback
     }
 
     /// Detect language by filename (without extension) for special files like Makefile, Dockerfile, etc.
@@ -688,14 +712,16 @@ public struct LanguageCatalog: Sendable {
 }
 
 public enum LanguageDetector {
-    public static func detect(url: URL?, in catalog: LanguageCatalog = .fallback) -> LanguageDefinition {
-        catalog.detect(url: url)
+    public static func detect(url: URL?, in catalog: LanguageCatalog = .fallback, isDarkMode: Bool = false) -> LanguageDefinition {
+        catalog.detect(url: url, isDarkMode: isDarkMode)
     }
 
     /// Detect language from URL + content (shebang/XML decl). Falls back to URL-only detection.
-    public static func detect(url: URL?, content: String, in catalog: LanguageCatalog = .fallback) -> LanguageDefinition {
+    public static func detect(
+        url: URL?, content: String, in catalog: LanguageCatalog = .fallback, isDarkMode: Bool = false
+    ) -> LanguageDefinition {
         // Try extension/filename first
-        let urlBased = catalog.detect(url: url)
+        let urlBased = catalog.detect(url: url, isDarkMode: isDarkMode)
         if urlBased.name != catalog.defaultLanguage.name {
             return urlBased
         }

@@ -16,6 +16,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
     /// Fired when the dirty flag flips, so the host can refresh tab-bar
     /// saved/unsaved icons immediately instead of on the next activation.
     var onDirtyStateChange: (() -> Void)?
+    var onDocumentStatusChange: (() -> Void)?
     var onSessionStateChange: (() -> Void)?
     var onActivate: (() -> Void)?
     var onTabSelect: ((EditorTabIdentity) -> Void)?
@@ -103,6 +104,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
     private var savePolicy = TextFileSavePolicy.newFile
     private var lineEnding: LineEnding = .lf
     private var language: LanguageDefinition
+    private var isLanguageExplicitlySelected = false
+    private var isDarkLanguageAppearance = false
     private var fontSize: CGFloat = 13
     /// User-applied zoom offset (points) relative to the preference base font size.
     /// Preserved across applyPreferences() calls so per-tab zoom survives pref changes.
@@ -113,7 +116,14 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
             onDirtyStateChange?()
         }
     }
-    private var wrapsLines = false
+    private(set) var wrapsLines = false
+    private var suppressLargeFileWrap = true
+
+    private var lineWrappingAllowed: Bool { !isLargeFile || !suppressLargeFileWrap }
+
+    private var focusedDocumentController: EditorWindowController {
+        hostedPaneHasFocus ? hostedController ?? self : self
+    }
     private var whitespaceMode: WhitespaceDisplayMode = .invisible
     private var showsEOL = false
     private var showsIndentGuides = false
@@ -218,6 +228,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
     private var fileMonitor: FileMonitor?
     private var isPresentingFileChangeAlert = false
     private var isMonitoringMode = false
+    private var isFileReadOnly = false
     private var documentMapUpdateTimer: Timer?
     private var activeMacroRecording: MacroRecording?
     private var macroBaselineText: String?
@@ -270,6 +281,13 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
             tabColorIndex: windowTabColorIndex,
             isMonitoring: isMonitoringMode
         )
+    }
+
+    var documentStatus: DocumentStatus {
+        if isMonitoringMode { return .monitoring }
+        if isFileReadOnly { return .fileReadOnly }
+        if editorSurface.isReadOnly { return .editorReadOnly }
+        return isDirty ? .modified : .saved
     }
 
     var isPinnedToTab: Bool {
@@ -441,11 +459,14 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         self.preferencesStore = preferencesStore
         self.stylePreferencesStore = stylePreferencesStore
         self.language = languageCatalog.defaultLanguage
+        self.isDarkLanguageAppearance = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         self.editorSurface = EditorSurfaceFactory.make(pooled: usesSharedWindow)
         let preferences = preferencesStore.load()
         let stylePreferences = stylePreferencesStore.load()
         self.fontSize = CGFloat(preferences.editorFontSize)
         self.wrapsLines = preferences.wrapsLines
+        self.suppressLargeFileWrap = preferences.largeFileSuppressWordWrap
+        self.wordWrapMode = preferences.wordWrapMode
         self.whitespaceMode = preferences.showWhitespace ? .visibleAlways : .invisible
         self.showsEOL = preferences.showEOL
         self.showsIndentGuides = preferences.showIndentGuides
@@ -648,6 +669,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
             ? (clonedSurface ?? hostedSurface)?.firstResponder
             : (usesSharedWindow ? editorSurface.firstResponder : documentFirstResponder)
         sharedWindow.makeFirstResponder(responder ?? editorSurface.firstResponder)
+        updateLineWrapToolbar()
     }
 
     func finishEditorViewPresentation() {
@@ -658,6 +680,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
     func windowDidBecomeKey(_ notification: Notification) {
         onActivate?()
+    }
+
+    func windowDidUpdate(_ notification: Notification) {
+        updateLineWrapToolbar()
     }
 
     @objc private func editorTextDidChange(_ notification: Notification) {
@@ -1193,9 +1219,16 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
     }
 
     @objc func toggleLineWrap(_ sender: Any?) {
-        wrapsLines.toggle()
-        saveCurrentEditorPreferences()
-        applyLineWrapping()
+        let controller = focusedDocumentController
+        guard controller.lineWrappingAllowed else { return }
+        controller.setLineWrap(!controller.wrapsLines)
+        controller.onSessionStateChange?()
+    }
+
+    func setLineWrap(_ enabled: Bool) {
+        guard wrapsLines != enabled else { return }
+        wrapsLines = enabled
+        applyLineWrapping(preservePosition: true)
     }
 
     @objc func toggleShowWhitespace(_ sender: Any?) {
@@ -1696,8 +1729,15 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
     }
 
     @objc func toggleReadOnly(_ sender: Any?) {
-        editorSurface.isReadOnly.toggle()
+        let controller = focusedDocumentController
+        controller.setReadOnly(!controller.editorSurface.isReadOnly)
+    }
+
+    func setReadOnly(_ readOnly: Bool, notify: Bool = true) {
+        guard editorSurface.isReadOnly != readOnly else { return }
+        editorSurface.isReadOnly = readOnly
         updateStatus()
+        if notify { onDocumentStatusChange?() }
     }
 
     // MARK: - Cloned view (View > Clone to Other View)
@@ -1833,11 +1873,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
     /// view-level state (font, wrap, margins, styles) must be applied per view.
     private func configureClonedSurface(_ surface: EditorSurface) {
         surface.applyFont(name: editorFontName, size: fontSize, bold: editorFontBold)
-        let width = window?.contentView?.bounds.width ?? 0
-        surface.applyLineWrapping(wrapsLines, width: width)
-        if wrapsLines, surface.supportsAdvancedViewOptions {
-            surface.applyWordWrapMode(wordWrapMode)
-        }
+        applyLineWrapping(to: surface)
         surface.applyLineNumberMargin(showsLineNumberMargin)
         surface.applyBookmarkMarginVisible(showsBookmarkMargin)
         surface.applyCodeFolding(enableCodeFolding && foldMarginStyle != FoldMarginStyle.none.rawValue)
@@ -2918,19 +2954,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
     }
 
     @objc func setSyntaxLanguage(_ sender: Any?) {
-        guard
-            let item = sender as? NSMenuItem,
-            let rawValue = item.representedObject as? String,
-            let nextLanguage = languageCatalog.language(named: rawValue)
-        else {
-            return
-        }
-        language = nextLanguage
-        cachedAutoCompletionCatalog = nil
-        cachedAutoCompletionCatalogLanguage = nil
-        applyTabSettingsForCurrentLanguage()
-        highlight()
-        updateStatus()
+        guard let name = (sender as? NSMenuItem)?.representedObject as? String else { return }
+        setLanguage(named: name)
     }
 
     @objc func showGoToLinePanel(_ sender: Any?) {
@@ -4445,7 +4470,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
     func applyPreferences(_ preferences: AppPreferences) {
         fontSize = CGFloat(preferences.editorFontSize) + fontSizeZoomDelta
-        wrapsLines = preferences.wrapsLines
+        suppressLargeFileWrap = preferences.largeFileSuppressWordWrap
         whitespaceMode = WhitespaceDisplayMode(rawValue: preferences.whitespaceDisplayMode) ?? .invisible
         showsEOL = preferences.showEOL
         showsIndentGuides = preferences.showIndentGuides
@@ -4611,20 +4636,47 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
     func applyLanguageCatalog(_ catalog: LanguageCatalog) {
         languageCatalog = catalog
-        language = catalog.language(named: language.name)
-            ?? LanguageDetector.detect(url: fileURL, content: editorSurface.text, in: catalog)
-        highlight()
-        updateStatus()
+        if isLanguageExplicitlySelected, let selected = catalog.language(named: language.name) {
+            applyLanguage(selected)
+        } else {
+            isLanguageExplicitlySelected = false
+            applyLanguage(detectLanguage())
+        }
+    }
+
+    func applyLanguageAppearance(isDarkMode: Bool) {
+        guard isDarkLanguageAppearance != isDarkMode else { return }
+        isDarkLanguageAppearance = isDarkMode
+        guard !isLanguageExplicitlySelected, let fileURL else { return }
+        let detected = languageCatalog.detect(url: fileURL, isDarkMode: isDarkMode)
+        guard detected.userDefinedDarkModeTheme != nil, detected != language else { return }
+        applyLanguage(detected)
     }
 
     func setLanguage(named name: String) {
         guard !name.isEmpty,
               let lang = languageCatalog.language(named: name)
         else { return }
-        language = lang
+        isLanguageExplicitlySelected = true
+        applyLanguage(lang)
+    }
+
+    private func applyLanguage(_ language: LanguageDefinition) {
+        self.language = language
+        cachedAutoCompletionCatalog = nil
+        cachedAutoCompletionCatalogLanguage = nil
         applyTabSettingsForCurrentLanguage()
         highlight()
         updateStatus()
+    }
+
+    private func detectLanguage() -> LanguageDefinition {
+        if isLargeFile {
+            return languageCatalog.detect(url: fileURL, isDarkMode: isDarkLanguageAppearance)
+        }
+        return LanguageDetector.detect(
+            url: fileURL, content: editorSurface.text, in: languageCatalog, isDarkMode: isDarkLanguageAppearance
+        )
     }
 
     func makeSnapshotDraft() -> DocumentSnapshotDraft? {
@@ -4637,7 +4689,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
             encoding: encoding,
             lineEnding: lineEnding,
             preservesByteOrderMark: savePolicy.includeByteOrderMark(for: encoding),
-            languageName: language.name
+            languageName: language.name,
+            isLanguageExplicitlySelected: isLanguageExplicitlySelected
         )
     }
 
@@ -4711,8 +4764,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
             menuItem.state = savePolicy.preservesByteOrderMark ? .on : .off
             return encoding.supportsByteOrderMarkIntent
         case #selector(toggleLineWrap(_:)):
-            menuItem.state = wrapsLines ? .on : .off
-            return true
+            let controller = focusedDocumentController
+            menuItem.state = controller.wrapsLines && controller.lineWrappingAllowed ? .on : .off
+            return controller.lineWrappingAllowed
         case #selector(toggleShowWhitespace(_:)):
             menuItem.state = whitespaceMode != .invisible ? .on : .off
             return editorSurface.supportsAdvancedViewOptions
@@ -5507,15 +5561,14 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
             savePolicy = TextFileSavePolicy.loaded(loaded)
             lineEnding = loaded.lineEnding
         }
-        language = isLargeFile
-            ? LanguageDetector.detect(url: url, in: languageCatalog)
-            : LanguageDetector.detect(url: url, content: loaded?.text ?? "", in: languageCatalog)
+        isLanguageExplicitlySelected = false
+        language = LanguageDetector.detect(
+            url: url, content: loaded?.text ?? "", in: languageCatalog, isDarkMode: isDarkLanguageAppearance
+        )
         if isLargeFile {
             editorSurface.clearLexer()
         }
-        if isLargeFile && preferences.largeFileSuppressWordWrap {
-            editorSurface.applyLineWrapping(false, width: window?.contentView?.bounds.width ?? 0)
-        }
+        applyLineWrapping()
         if let utf8File {
             editorSurface.replaceText(withUTF8Data: utf8File.data, contentOffset: utf8File.contentOffset)
         } else if let loaded {
@@ -5543,15 +5596,18 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         savePolicy = TextFileSavePolicy(preservesByteOrderMark: snapshot.preservesByteOrderMark)
             .converted(to: snapshot.encoding)
         let text = try snapshotStore.loadText(for: snapshot)
+        isLargeFile = preferencesStore.load().shouldUseLargeFileMode(byteCount: text.utf8.count)
+        applyLineWrapping()
         lineEnding = snapshot.lineEnding
-        if let savedLanguageName = snapshot.languageName,
-           let savedLanguage = languageCatalog.language(named: savedLanguageName) {
-            // Preserve a user-chosen language for unsaved new documents (whose
-            // originalFile is nil, so detection would otherwise fall back to
-            // the default language on relaunch).
+        let savedLanguage = snapshot.languageName.flatMap(languageCatalog.language(named:))
+        if let savedLanguage,
+           snapshot.isLanguageExplicitlySelected ?? shouldKeepLegacySnapshotLanguage(savedLanguage, url: fileURL) {
+            isLanguageExplicitlySelected = true
             language = savedLanguage
         } else {
-            language = LanguageDetector.detect(url: snapshot.originalFile, content: text, in: languageCatalog)
+            language = LanguageDetector.detect(
+                url: fileURL, content: text, in: languageCatalog, isDarkMode: isDarkLanguageAppearance
+            )
         }
         editorSurface.text = text
         bookmarks = bookmarks.clamped(toLineCount: documentLineCount())
@@ -5561,6 +5617,12 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         highlight()
         updateStatus()
         startFileMonitoring(for: snapshot.originalFile)
+    }
+
+    private func shouldKeepLegacySnapshotLanguage(_ saved: LanguageDefinition, url: URL?) -> Bool {
+        guard saved.userDefinedDarkModeTheme != nil, let url else { return true }
+        return languageCatalog.detect(url: url, isDarkMode: false) != saved
+            && languageCatalog.detect(url: url, isDarkMode: true) != saved
     }
 
     @discardableResult
@@ -5603,7 +5665,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
             savePolicy = nextSavePolicy
             fileURL = url
             snapshotID = nil
-            language = LanguageDetector.detect(url: url, content: editorSurface.text, in: languageCatalog)
+            if !isLanguageExplicitlySelected { language = detectLanguage() }
             isDirty = false
             updateTitle()
             highlight()
@@ -5646,7 +5708,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         do {
             try FileManager.default.moveItem(at: currentFileURL, to: targetURL)
             fileURL = targetURL
-            language = LanguageDetector.detect(url: targetURL, content: editorSurface.text, in: languageCatalog)
+            if !isLanguageExplicitlySelected { language = detectLanguage() }
             snapshotID = nil
             startFileMonitoring(for: targetURL)
             updateTitle()
@@ -5852,7 +5914,6 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
     private func saveCurrentEditorPreferences() {
         let preferences = preferencesStore.load()
-            .withWrapsLines(wrapsLines)
             .withViewToggles(
                 showWhitespace: whitespaceMode != .invisible,
                 showEOL: showsEOL,
@@ -6090,9 +6151,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
     func enableMonitoringMode() {
         guard !isMonitoringMode else { return }
-        isMonitoringMode = true
-        startFileMonitoring(for: fileURL)
-        updateStatus()
+        toggleMonitoringMode(nil)
     }
 
     private func markedLineTexts(in nsText: NSString, bookmarks: BookmarkSet) -> [String] {
@@ -6192,19 +6251,29 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         highlight()
     }
 
-    private func applyLineWrapping() {
-        let width = window?.contentView?.bounds.width ?? 0
-        if wrapsLines {
-            // Use the configured word wrap mode (1=word, 2=whitespace, 3=character)
-            editorSurface.applyLineWrapping(true, width: width)
-            // Also send the exact mode via the mode-aware method
-            if editorSurface.supportsAdvancedViewOptions {
-                editorSurface.applyWordWrapMode(wordWrapMode)
-            }
-        } else {
-            editorSurface.applyLineWrapping(false, width: width)
+    private func applyLineWrapping(preservePosition: Bool = false) {
+        for surface in [editorSurface, clonedSurface, hostingController?.hostedSurface].compactMap({ $0 }) {
+            let position = preservePosition && !surface.supportsAdvancedViewOptions ? surface.captureViewPosition() : nil
+            applyLineWrapping(to: surface)
+            if let position { surface.restoreViewPosition(position) }
         }
-        editorSurface.applyLineWrapIndent(lineWrapIndent)
+        (hostingController ?? self).updateLineWrapToolbar()
+    }
+
+    private func applyLineWrapping(to surface: EditorSurface) {
+        let enabled = wrapsLines && lineWrappingAllowed
+        if surface.supportsAdvancedViewOptions {
+            surface.applyWordWrapMode(enabled ? max(1, wordWrapMode) : 0)
+        } else {
+            let width = (hostingController ?? self).window?.contentView?.bounds.width ?? 0
+            surface.applyLineWrapping(enabled, width: width)
+        }
+        surface.applyLineWrapIndent(lineWrapIndent)
+    }
+
+    private func updateLineWrapToolbar() {
+        let controller = focusedDocumentController
+        editorToolbar.updateLineWrap(enabled: controller.lineWrappingAllowed, wraps: controller.wrapsLines)
     }
 
     private func applyAdvancedViewOptions() {
@@ -6287,16 +6356,19 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
     private func highlight() {
         guard !isLargeFile || !preferencesStore.load().largeFileSuppressSyntaxHighlight else { return }
-        editorSurface.applyHighlight(
-            language: language,
-            styleCatalog: styleCatalog,
-            stylePreferences: stylePreferences,
-            highlighter: highlighter
-        )
+        for surface in [editorSurface, clonedSurface, hostingController?.hostedSurface].compactMap({ $0 }) {
+            surface.applyHighlight(
+                language: language,
+                styleCatalog: styleCatalog,
+                stylePreferences: stylePreferences,
+                highlighter: highlighter
+            )
+        }
     }
 
     private func startFileMonitoring(for url: URL?) {
         stopFileMonitoring()
+        if refreshFileReadOnlyStatus() { onDocumentStatusChange?() }
         guard let url else {
             fileChangeSnapshot = nil
             return
@@ -6317,6 +6389,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
     }
 
     private func handleFileSystemChange() {
+        if refreshFileReadOnlyStatus() { onDocumentStatusChange?() }
         guard let fileURL,
               let baseline = fileChangeSnapshot
         else { return }
@@ -6365,13 +6438,22 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
     @objc func toggleMonitoringMode(_ sender: Any?) {
         isMonitoringMode.toggle()
-        if isMonitoringMode {
-            // Force a snapshot refresh
-            if let url = fileURL {
-                fileChangeSnapshot = FileChangeSnapshot.captureIfPresent(url)
-            }
+        startFileMonitoring(for: fileURL)
+        updateStatus()
+        onDocumentStatusChange?()
+    }
+
+    @discardableResult
+    func refreshFileReadOnlyStatus() -> Bool {
+        let previous = isFileReadOnly
+        let values = try? fileURL.map { url in
+            try URL(fileURLWithPath: url.path).resourceValues(
+                forKeys: [.isRegularFileKey, .isWritableKey, .isUserImmutableKey, .isSystemImmutableKey]
+            )
         }
-        onSessionStateChange?()   // triggers tab state rebuild to show/hide ⟳
+        isFileReadOnly = values?.isRegularFile == true &&
+            (values?.isWritable == false || values?.isUserImmutable == true || values?.isSystemImmutable == true)
+        return isFileReadOnly != previous
     }
 
     private func presentFileChangeAlert(_ status: FileChangeStatus) {

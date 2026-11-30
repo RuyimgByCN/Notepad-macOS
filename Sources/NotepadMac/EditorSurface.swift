@@ -1379,7 +1379,12 @@ final class ScintillaEditorSurface: EditorSurface {
     func applyWordWrapMode(_ mode: Int) {
         rememberViewConfiguration("applyWordWrapMode(_ mode)") { $0.applyWordWrapMode(mode) }
         let clamped = CLong(max(0, min(3, mode)))
+        guard bridge.getGeneralProperty(ScintillaMessage.getWrapMode, parameter: 0) != clamped else { return }
+        let visibleLine = bridge.getGeneralProperty(ScintillaMessage.getFirstVisibleLine, parameter: 0) ?? 0
+        let documentLine = bridge.getGeneralProperty(ScintillaMessage.docLineFromVisible, parameter: visibleLine) ?? 0
         bridge.setGeneralProperty(ScintillaMessage.setWrapMode, parameter: clamped, value: 0)
+        bridge.setGeneralProperty(ScintillaMessage.scrollVertical, parameter: documentLine, value: 0)
+        bridge.setGeneralProperty(ScintillaMessage.scrollVertical, parameter: documentLine, value: 0)
     }
 
     func applyCaretWidth(_ width: Int) {
@@ -1717,9 +1722,8 @@ final class ScintillaEditorSurface: EditorSurface {
         bridge.setFont(name: "Menlo", size: 13, bold: false, italic: false)
         bridge.setGeneralProperty(ScintillaMessage.styleClearAll, parameter: 0, value: 0)
 
-        let lexerName = language.lexillaLexerName
-        if let name = lexerName,
-           let lexer = LexillaDynamicLibrary.shared.createLexer(named: name) {
+        let lexer = language.lexillaLexerName.flatMap { LexillaDynamicLibrary.shared.createLexer(named: $0) }
+        if let lexer {
             bridge.setReferenceProperty(
                 ScintillaMessage.setILexer,
                 parameter: 0,
@@ -1728,11 +1732,6 @@ final class ScintillaEditorSurface: EditorSurface {
             bridge.setGeneralProperty(ScintillaMessage.clearDocumentStyle, parameter: 0, value: 0)
             configureFoldingProperties()
             configureLexillaProperties(for: language)
-            // Force initial colorization so the fold margin reflects the new
-            // lexer immediately. configureAutomaticFold only enables SHOW|CLICK
-            // (never CHANGE), so colorize cannot auto-collapse the document.
-            bridge.setGeneralProperty(ScintillaMessage.colourise, parameter: 0, value: -1)
-            configureAutomaticFold()
         } else {
             bridge.setReferenceProperty(ScintillaMessage.setILexer, parameter: 0, value: nil)
         }
@@ -1753,6 +1752,12 @@ final class ScintillaEditorSurface: EditorSurface {
                 name: String(format: "userDefine.nesting.%02d", styleID),
                 value: String(nesting)
             )
+        }
+
+        if lexer != nil {
+            // Apply keyword and nesting rules before the first repaint.
+            bridge.setGeneralProperty(ScintillaMessage.colourise, parameter: 0, value: -1)
+            configureAutomaticFold()
         }
 
         applyStyles(language: language, styleCatalog: styleCatalog, stylePreferences: stylePreferences)
@@ -3693,6 +3698,19 @@ final class ScintillaEditorSurface: EditorSurface {
         styleCatalog: StyleCatalog,
         stylePreferences: StylePreferences
     ) {
+        if language.userDefinedDarkModeTheme != nil {
+            applyDefaultLexerStyles(styleCatalog: styleCatalog, stylePreferences: stylePreferences)
+            for style in language.userDefinedStyles {
+                applyStyle(style)
+                if style.styleID == 0 {
+                    applyStyle(LexerStyle(
+                        name: style.name, styleID: 24, foreground: style.foreground, background: style.background,
+                        fontName: style.fontName, fontSize: style.fontSize, fontStyle: style.fontStyle
+                    ))
+                }
+            }
+            return
+        }
         guard let lexer = styleCatalog.lexer(named: language.name) else {
             // No style catalog entry for this language — apply sensible default colors
             // so syntax highlighting is visible even without a matching theme
@@ -4037,6 +4055,7 @@ enum ScintillaMessage {
     static let addRefDocument: Int32 = 2376
     static let releaseDocument: Int32 = 2377
     static let colourise: Int32 = 4003
+    static let getLexer: Int32 = 4002
     static let styleClearAll: Int32 = 2050
     static let styleSetFore: Int32 = 2051
     static let styleSetBack: Int32 = 2052
@@ -4045,6 +4064,7 @@ enum ScintillaMessage {
     static let styleSetSize: Int32 = 2055
     static let styleSetFont: Int32 = 2056
     static let setWrapMode: Int32 = 2268
+    static let getWrapMode: Int32 = 2269
     static let setWrapVisualFlags: Int32 = 2460
     static let setChangeHistory: Int32 = 2780
     static let setTabWidth: Int32 = 2036

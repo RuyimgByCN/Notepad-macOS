@@ -276,7 +276,7 @@ private var appearanceObservation: NSKeyValueObservation?
                 active?.setAlwaysOnTop(true)
             }
             if parsedArgs.readOnly {
-                active?.editorSurface.isReadOnly = true
+                active?.setReadOnly(true)
             }
             if parsedArgs.monitoring {
                 active?.enableMonitoringMode()
@@ -525,7 +525,7 @@ private var appearanceObservation: NSKeyValueObservation?
         }
         for url in urls {
             if let controller = openFile(url, persistSession: true), readOnly {
-                controller.editorSurface.isReadOnly = true
+                controller.setReadOnly(true)
             }
         }
     }
@@ -1255,8 +1255,9 @@ private var appearanceObservation: NSKeyValueObservation?
     }
 
     @objc func showDocumentList(_ sender: Any?) {
+        windows.forEach { $0.refreshFileReadOnlyStatus() }
         documentListPanel.show(
-            items: currentDocumentListItems(),
+            items: currentDocumentListItems(windows: orderedWindows(), activeIdentity: activeEditorController()?.tabIdentity),
             onSelect: { [weak self] item in
                 guard let controller = item.representedObject as? EditorWindowController else { return }
                 self?.activate(controller)
@@ -1392,11 +1393,13 @@ private var appearanceObservation: NSKeyValueObservation?
     }
 
     @objc func setReadOnlyForAll(_ sender: Any?) {
-        allEditorControllers().forEach { $0.editorSurface.isReadOnly = true }
+        allEditorControllers().forEach { $0.setReadOnly(true, notify: false) }
+        rebuildTabState()
     }
 
     @objc func clearReadOnlyForAll(_ sender: Any?) {
-        allEditorControllers().forEach { $0.editorSurface.isReadOnly = false }
+        allEditorControllers().forEach { $0.setReadOnly(false, notify: false) }
+        rebuildTabState()
     }
 
     @objc func copyAllFilenames(_ sender: Any?) {
@@ -2083,38 +2086,34 @@ private var appearanceObservation: NSKeyValueObservation?
     }
 
     @objc func moveTabToStart(_ sender: Any?) {
-        moveTab(to: 0)
+        moveActiveTabToEdge(start: true)
     }
 
     @objc func moveTabToEnd(_ sender: Any?) {
-        let ordered = orderedWindows()
-        moveTab(to: ordered.count - 1)
+        moveActiveTabToEdge(start: false)
+    }
+
+    private func moveActiveTabToEdge(start: Bool) {
+        guard let active = activeEditorController() else { return }
+        reorderWindow(active, to: start ? 0 : windows.count - 1, toGroupEdge: true)
     }
 
     private func moveTab(by offset: Int) {
-        let ordered = orderedWindows()
-        guard ordered.count > 1, let active = activeEditorController() else { return }
-        guard let index = ordered.firstIndex(where: { $0 === active }) else { return }
-        let newIndex = max(0, min(ordered.count - 1, index + offset))
-        guard newIndex != index else { return }
-        reorderWindow(active, to: newIndex)
+        guard let active = activeEditorController(),
+              let index = orderedWindows().firstIndex(where: { $0 === active }) else { return }
+        reorderWindow(active, to: index + offset)
     }
 
-    private func moveTab(to targetIndex: Int) {
-        let ordered = orderedWindows()
-        guard ordered.count > 1, let active = activeEditorController() else { return }
-        guard let index = ordered.firstIndex(where: { $0 === active }) else { return }
-        let clamped = max(0, min(ordered.count - 1, targetIndex))
-        guard clamped != index else { return }
-        reorderWindow(active, to: clamped)
-    }
-
-    private func reorderWindow(_ controller: EditorWindowController, to newIndex: Int) {
-        guard let windowIndex = windows.firstIndex(where: { $0 === controller }) else { return }
-        windows.remove(at: windowIndex)
-        let insertAt = min(newIndex, windows.count)
-        windows.insert(controller, at: insertAt)
-        rebuildTabState(activeIdentity: controller.tabIdentity)
+    private func reorderWindow(_ controller: EditorWindowController, to target: Int, toGroupEdge: Bool = false) {
+        var ordered = orderedWindows()
+        guard let source = ordered.firstIndex(where: { $0 === controller }) else { return }
+        let state = EditorTabState(items: ordered.map(\.tabItem))
+        guard let destination = state.moveDestination(from: source, toward: target, toGroupEdge: toGroupEdge) else { return }
+        ordered.remove(at: source)
+        ordered.insert(controller, at: destination)
+        windows = ordered
+        windowSortMode = .none
+        rebuildTabState()
     }
 
     // MARK: - Print Now
@@ -2241,6 +2240,9 @@ private var appearanceObservation: NSKeyValueObservation?
         }
         controller.onSessionStateChange = { [weak self] in
             self?.saveSession()
+        }
+        controller.onDocumentStatusChange = { [weak self] in
+            self?.rebuildTabState()
         }
         controller.onActivate = { [weak self, weak controller] in
             guard let controller else { return }
@@ -2445,27 +2447,13 @@ private var appearanceObservation: NSKeyValueObservation?
             targetController.tabColorIndex = colorIndex
             rebuildTabState()
         case .moveToStart:
-            if let idx = windows.firstIndex(where: { $0 === targetController }), idx > 0 {
-                windows.remove(at: idx)
-                windows.insert(targetController, at: 0)
-                rebuildTabState()
-            }
+            reorderWindow(targetController, to: 0, toGroupEdge: true)
         case .moveToEnd:
-            if let idx = windows.firstIndex(where: { $0 === targetController }), idx < windows.count - 1 {
-                windows.remove(at: idx)
-                windows.append(targetController)
-                rebuildTabState()
-            }
+            reorderWindow(targetController, to: ordered.count - 1, toGroupEdge: true)
         case .moveForward:
-            if let idx = windows.firstIndex(where: { $0 === targetController }), idx < windows.count - 1 {
-                windows.swapAt(idx, idx + 1)
-                rebuildTabState()
-            }
+            reorderWindow(targetController, to: targetIndex + 1)
         case .moveBackward:
-            if let idx = windows.firstIndex(where: { $0 === targetController }), idx > 0 {
-                windows.swapAt(idx, idx - 1)
-                rebuildTabState()
-            }
+            reorderWindow(targetController, to: targetIndex - 1)
         case .copyDirectoryPath:
             if case .file(let url) = identity {
                 NSPasteboard.general.clearContents()
@@ -2497,7 +2485,7 @@ private var appearanceObservation: NSKeyValueObservation?
             targetController.printDocument(nil)
         case .toggleReadOnly:
             activate(targetController)
-            targetController.toggleReadOnly(nil)
+            targetController.setReadOnly(!targetController.editorSurface.isReadOnly)
         case .selectLeftCompareFile:
             selectLeftCompareFile(from: targetController)
         case .selectRightCompareFile:
@@ -2518,7 +2506,10 @@ private var appearanceObservation: NSKeyValueObservation?
             controller.updateTabBar(tabState)
         }
 
-        refreshDocumentListPanel()
+        refreshDocumentListPanel(windows: orderedWindows, activeIdentity: tabState.activeIdentity)
+        tabSwitcher.refreshVisibleStatuses { item in
+            (item.representedObject as? EditorWindowController)?.documentStatus ?? item.status
+        }
         refreshWindowsDialog()
 
         AppMenu.refreshWindowMenu(
@@ -2601,11 +2592,13 @@ private var appearanceObservation: NSKeyValueObservation?
         return sortedWindows(pinned) + sortedWindows(unpinned)
     }
 
-    private func currentDocumentListItems() -> [DocumentListItem] {
-        let activeIdentity = activeEditorController()?.tabIdentity.normalized
+    private func currentDocumentListItems(
+        windows: [EditorWindowController], activeIdentity: EditorTabIdentity?
+    ) -> [DocumentListItem] {
+        let activeIdentity = activeIdentity?.normalized
         let unsavedFallback = Localization.string(.documentListUnsaved, default: "Unsaved document")
 
-        return orderedWindows().map { controller in
+        return windows.map { controller in
             DocumentListItem(
                 title: controller.windowListTitle,
                 detail: DocumentListItem.detailText(
@@ -2615,6 +2608,7 @@ private var appearanceObservation: NSKeyValueObservation?
                 isActive: controller.tabIdentity.normalized == activeIdentity,
                 isDirty: controller.hasUnsavedChanges,
                 isPinned: controller.isPinnedToTab,
+                status: controller.documentStatus,
                 representedObject: controller
             )
         }
@@ -2625,21 +2619,11 @@ private var appearanceObservation: NSKeyValueObservation?
         windowsDialog.update(items: currentWindowsDialogItems())
     }
 
-    private func refreshDocumentListPanel() {
+    private func refreshDocumentListPanel(
+        windows: [EditorWindowController], activeIdentity: EditorTabIdentity?
+    ) {
         guard documentListPanel.window?.isVisible == true else { return }
-        documentListPanel.show(
-            items: currentDocumentListItems(),
-            onSelect: { [weak self] item in
-                guard let controller = item.representedObject as? EditorWindowController else { return }
-                self?.activate(controller)
-            },
-            onAction: { [weak self] item, action in
-                self?.handleDocumentListAction(item: item, action: action)
-            },
-            onMultiAction: { [weak self] items, action in
-                self?.handleDocumentListMultiAction(items: items, action: action)
-            }
-        )
+        documentListPanel.update(items: currentDocumentListItems(windows: windows, activeIdentity: activeIdentity))
     }
 
     private func handleDocumentListAction(item: DocumentListItem, action: DocumentListAction) {
@@ -3040,9 +3024,11 @@ private var appearanceObservation: NSKeyValueObservation?
     }
 
     private func handleAppearanceChange() {
-        let themePrefs = themePreferencesStore.load()
-        guard themePrefs.darkModeThemeName != nil else { return }
-        loadThemeResources()
+        let isDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        windows.forEach { $0.applyLanguageAppearance(isDarkMode: isDark) }
+        if themePreferencesStore.load().darkModeThemeName != nil {
+            loadThemeResources()
+        }
     }
 
     private func installWorkspaceFindInFiles() {
@@ -3135,30 +3121,28 @@ private var appearanceObservation: NSKeyValueObservation?
             return nil
         }
 
-        // Build MRU-ordered list
+        if tabSwitcher.isVisible {
+            if isShift { tabSwitcher.selectPrevious() } else { tabSwitcher.selectNext() }
+            return nil
+        }
+
         let mruIds = mruList.map { ObjectIdentifier($0) }
         let sorted = allControllers.sorted { a, b in
             let ai = mruIds.firstIndex(of: ObjectIdentifier(a)) ?? Int.max
             let bi = mruIds.firstIndex(of: ObjectIdentifier(b)) ?? Int.max
             return ai < bi
         }
-
-        let items = sorted.map { ctrl in
-            TabSwitcherController.Item(
-                title: ctrl.windowListSortName,
-                isDirty: ctrl.hasUnsavedChanges,
-                representedObject: ctrl
+        let items = sorted.map { controller in
+            controller.refreshFileReadOnlyStatus()
+            return TabSwitcherController.Item(
+                title: controller.windowListSortName,
+                status: controller.documentStatus,
+                representedObject: controller
             )
         }
 
-        if tabSwitcher.isVisible {
-            // Already showing: advance selection
-            if isShift { tabSwitcher.selectPrevious() } else { tabSwitcher.selectNext() }
-        } else {
-            // Show with index 1 (skip current), or 0 if only 2 docs
-            let startIndex = min(isShift ? items.count - 1 : 1, items.count - 1)
-            tabSwitcher.show(items: items, selectedIndex: startIndex, ownerWindow: NSApp.keyWindow)
-        }
+        let startIndex = min(isShift ? items.count - 1 : 1, items.count - 1)
+        tabSwitcher.show(items: items, selectedIndex: startIndex, ownerWindow: NSApp.keyWindow)
         return nil
     }
 
@@ -3296,6 +3280,7 @@ private var appearanceObservation: NSKeyValueObservation?
             guard let controller = openFile(fallback.fileURL, persistSession: false) else { return nil }
             controller.restoreBookmarks(fallback.bookmarks)
             controller.restoreFolds(fallback.folds)
+            applyTabState(session.tabState(for: .snapshot(fallback.snapshotID)), to: controller)
             return (fallback.snapshotID, controller)
         }
         let allRestoredControllers = restoredControllers
@@ -3553,6 +3538,7 @@ private var appearanceObservation: NSKeyValueObservation?
         guard let state else { return }
         controller.isTabPinned = state.isPinned
         controller.tabColorIndex = state.tabColorIndex
+        if let wrapsLines = state.wrapsLines { controller.setLineWrap(wrapsLines) }
     }
 
     private func appendTabStateRecord(
@@ -3561,7 +3547,6 @@ private var appearanceObservation: NSKeyValueObservation?
         fileURL: URL? = nil,
         to records: inout [SessionTabStateRecord]
     ) {
-        guard controller.isTabPinned || controller.tabColorIndex != nil else { return }
         let identity: EditorTabIdentity
         if let id = snapshotID {
             identity = .snapshot(id)
@@ -3573,7 +3558,8 @@ private var appearanceObservation: NSKeyValueObservation?
         records.append(SessionTabStateRecord(
             identity: identity,
             isPinned: controller.isTabPinned,
-            tabColorIndex: controller.tabColorIndex
+            tabColorIndex: controller.tabColorIndex,
+            wrapsLines: controller.wrapsLines
         ))
     }
 

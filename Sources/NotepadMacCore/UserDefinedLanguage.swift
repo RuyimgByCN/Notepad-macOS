@@ -121,6 +121,7 @@ public struct UserDefinedLanguage: Codable, Equatable, Identifiable, Sendable {
     public let extensions: [String]
     public let keywords: [String]   // Keywords1
     public let wordStyles: [UserDefinedLanguageWordStyle]
+    public let isDarkModeTheme: Bool
     /// Additional keyword lists beyond Keywords1. Keys are canonical names:
     /// "Keywords2"–"Keywords8", "Operators1", "Operators2",
     /// "Comments" (raw comment-descriptor string), etc.
@@ -139,7 +140,8 @@ public struct UserDefinedLanguage: Codable, Equatable, Identifiable, Sendable {
         extensions: [String],
         keywords: [String] = [],
         wordStyles: [UserDefinedLanguageWordStyle] = [],
-        additionalKeywordLists: [String: String] = [:]
+        additionalKeywordLists: [String: String] = [:],
+        isDarkModeTheme: Bool = false
     ) {
         let normalizedName = name.trimmed
         let normalizedExtensions = Self.normalizedUnique(extensions, using: Self.normalizedExtension)
@@ -156,6 +158,7 @@ public struct UserDefinedLanguage: Codable, Equatable, Identifiable, Sendable {
         }
         self.wordStyles = wordStyles
         self.additionalKeywordLists = additionalKeywordLists
+        self.isDarkModeTheme = isDarkModeTheme
     }
 
     public func updating(
@@ -168,7 +171,8 @@ public struct UserDefinedLanguage: Codable, Equatable, Identifiable, Sendable {
             extensions: Self.splitEditorList(extensionsText),
             keywords: Self.splitEditorList(keywordsText),
             wordStyles: wordStyles,
-            additionalKeywordLists: additionalKeywordLists
+            additionalKeywordLists: additionalKeywordLists,
+            isDarkModeTheme: isDarkModeTheme
         )
     }
 
@@ -266,7 +270,8 @@ public struct UserDefinedLanguage: Codable, Equatable, Identifiable, Sendable {
             extensions: Self.splitEditorList(extensionsText),
             keywords: Self.splitEditorList(keywordsText),
             wordStyles: wordStyles,
-            additionalKeywordLists: additionalKeywordLists ?? self.additionalKeywordLists
+            additionalKeywordLists: additionalKeywordLists ?? self.additionalKeywordLists,
+            isDarkModeTheme: isDarkModeTheme
         )
     }
 
@@ -312,13 +317,17 @@ public struct UserDefinedLanguage: Codable, Equatable, Identifiable, Sendable {
         let extensions = try container.decode([String].self, forKey: .extensions)
         let keywords = try container.decodeIfPresent([String].self, forKey: .keywords) ?? []
         let wordStyles = try container.decodeIfPresent([UserDefinedLanguageWordStyle].self, forKey: .wordStyles) ?? []
+        let additionalKeywordLists = try container.decodeIfPresent([String: String].self, forKey: .additionalKeywordLists) ?? [:]
+        let isDarkModeTheme = try container.decodeIfPresent(Bool.self, forKey: .isDarkModeTheme) ?? false
 
         guard let language = Self(
             name: name,
             displayName: displayName,
             extensions: extensions,
             keywords: keywords,
-            wordStyles: wordStyles
+            wordStyles: wordStyles,
+            additionalKeywordLists: additionalKeywordLists,
+            isDarkModeTheme: isDarkModeTheme
         ) else {
             throw DecodingError.dataCorrupted(
                 DecodingError.Context(
@@ -337,7 +346,9 @@ public struct UserDefinedLanguage: Codable, Equatable, Identifiable, Sendable {
             displayName: displayName,
             extensions: extensions,
             keywords: keywords,
-            wordStyles: wordStyles
+            wordStyles: wordStyles,
+            additionalKeywordLists: additionalKeywordLists,
+            isDarkModeTheme: isDarkModeTheme
         ) ?? self
     }
 
@@ -553,7 +564,6 @@ extension LanguageDefinition {
     init(userDefinedLanguage language: UserDefinedLanguage) {
         var keywordGroups: [String: [String]] = [:]
 
-        // Keywords1–8 → SCE_USER_KWLIST_KEYWORDS1 (19) … KEYWORDS8 (26)
         if !language.keywords.isEmpty {
             keywordGroups["udlkw1"] = language.keywords
         }
@@ -626,15 +636,22 @@ extension LanguageDefinition {
             }
         }
 
-        // Nesting bitmasks: sent to SCLEX_USER via SCI_SETPROPERTY "userDefine.nesting.XX"
         var nestingProperties: [Int: Int] = [:]
-        for style in language.wordStyles {
-            if let rawID = style.attributes["styleID"],
-               let styleID = Int(rawID),
-               let rawNesting = style.nesting,
-               let nesting = Int(rawNesting) {
-                nestingProperties[styleID] = nesting
-            }
+        let userDefinedStyles = language.wordStyles.compactMap { style -> LexerStyle? in
+            let name = style.name.uppercased()
+            guard let styleID = style.attributes["styleID"].flatMap(Int.init) ?? Self.udlStyleIDs[name],
+                  (0...24).contains(styleID) else { return nil }
+            nestingProperties[styleID] = style.nesting.flatMap(Int.init)
+            let colorStyle = style.attributes["colorStyle"].flatMap(Int.init) ?? 3
+            return LexerStyle(
+                name: style.name,
+                styleID: styleID,
+                foreground: colorStyle & 1 != 0 ? StyleColor(hexRGB: style.fgColor) : nil,
+                background: colorStyle & 2 != 0 ? StyleColor(hexRGB: style.bgColor) : nil,
+                fontName: style.fontName,
+                fontSize: style.attributes["fontSize"].flatMap(Int.init).flatMap { $0 > 0 ? $0 : nil },
+                fontStyle: max(0, style.fontStyle.flatMap(Int.init) ?? 0)
+            )
         }
 
         self.init(
@@ -648,9 +665,26 @@ extension LanguageDefinition {
             wordStyles: language.wordStyles.compactMap {
                 LanguageWordStyle(name: $0.name, foregroundHexRGB: $0.fgColor)
             },
-            nestingProperties: nestingProperties
+            nestingProperties: nestingProperties,
+            userDefinedDarkModeTheme: language.isDarkModeTheme,
+            userDefinedStyles: userDefinedStyles
         )
     }
+
+    private static let udlStyleIDs: [String: Int] = {
+        var styles = [
+            "DEFAULT": 0, "COMMENT": 1, "COMMENTS": 1, "COMMENT LINE": 2, "LINE COMMENTS": 2,
+            "NUMBER": 3, "NUMBERS": 3, "OPERATOR": 12, "OPERATORS": 12,
+            "FOLDEROPEN": 13, "FOLDERCLOSE": 13, "FOLDER IN CODE1": 13,
+            "FOLDER IN CODE2": 14, "FOLDER IN COMMENT": 15
+        ]
+        for index in 1...8 {
+            styles["KEYWORD\(index)"] = index + 3
+            styles["KEYWORDS\(index)"] = index + 3
+            styles["DELIMITERS\(index)"] = index + 15
+        }
+        return styles
+    }()
 
     /// Parses the UDL Comments keyword descriptor string.
     /// Format: "00line_open 01line_cont 02line_close 03block_open 04block_close ..."

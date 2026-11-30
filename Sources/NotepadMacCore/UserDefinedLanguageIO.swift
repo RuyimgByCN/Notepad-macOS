@@ -26,7 +26,8 @@ public enum UserDefinedLanguageIO {
                 extensions: rawLanguage.extensions,
                 keywords: rawLanguage.keywords,
                 wordStyles: rawLanguage.wordStyles,
-                additionalKeywordLists: rawLanguage.additionalKeywordLists
+                additionalKeywordLists: rawLanguage.additionalKeywordLists,
+                isDarkModeTheme: rawLanguage.isDarkModeTheme
               )
         else {
             throw Error.invalidUserDefinedLanguage
@@ -55,8 +56,9 @@ public enum UserDefinedLanguageIO {
             keywordLines.append("        <Keywords name=\"\(escapeXMLAttribute(key))\">\(value)</Keywords>")
         }
 
+        let darkModeAttribute = language.isDarkModeTheme ? " darkModeTheme=\"yes\"" : ""
         var lines = [
-            "<UserLang name=\"\(name)\" ext=\"\(extensions)\">",
+            "<UserLang name=\"\(name)\" ext=\"\(extensions)\"\(darkModeAttribute)>",
             "    <KeywordLists>"
         ]
         lines.append(contentsOf: keywordLines)
@@ -124,6 +126,7 @@ private final class UserDefinedLanguageXMLParser: NSObject, XMLParserDelegate {
         let keywords: [String]
         let wordStyles: [UserDefinedLanguageWordStyle]
         let additionalKeywordLists: [String: String]
+        let isDarkModeTheme: Bool
     }
 
     private(set) var language: RawLanguage?
@@ -133,6 +136,7 @@ private final class UserDefinedLanguageXMLParser: NSObject, XMLParserDelegate {
     private var activeKeywords: [String] = []
     private var activeWordStyles: [UserDefinedLanguageWordStyle] = []
     private var activeAdditionalLists: [String: String] = [:]
+    private var activeIsDarkModeTheme = false
     private var activeLanguageDepth: Int?
     private var activeKeywordDepth: Int?
     private var activeKeywordListName: String?
@@ -151,6 +155,7 @@ private final class UserDefinedLanguageXMLParser: NSObject, XMLParserDelegate {
 
         if activeLanguageDepth == nil, language == nil, elementName.isUserDefinedLanguageElement {
             activeLanguageName = attributeDict["name"]
+            activeIsDarkModeTheme = attributeDict["darkModeTheme"]?.lowercased() == "yes"
             activeExtensions = [
                 attributeDict["ext"],
                 attributeDict["extensions"],
@@ -226,7 +231,8 @@ private final class UserDefinedLanguageXMLParser: NSObject, XMLParserDelegate {
                 extensions: activeExtensions,
                 keywords: activeKeywords,
                 wordStyles: activeWordStyles,
-                additionalKeywordLists: activeAdditionalLists
+                additionalKeywordLists: activeAdditionalLists,
+                isDarkModeTheme: activeIsDarkModeTheme
             )
         }
         activeLanguageName = nil

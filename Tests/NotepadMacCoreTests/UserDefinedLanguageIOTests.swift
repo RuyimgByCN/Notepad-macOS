@@ -2,6 +2,39 @@ import Foundation
 import Testing
 @testable import NotepadMacCore
 
+@Test func darkUDLMetadataSurvivesXMLJSONAndEditorUpdates() throws {
+    let xml = """
+    <UserLang name="Dark Notes" ext="note" darkModeTheme="yes">
+        <KeywordLists><Keywords name="Keywords2">TODO</Keywords></KeywordLists>
+    </UserLang>
+    """
+    let original = try UserDefinedLanguageIO.importLanguage(from: xml)
+    let edited = try #require(original.updating(extensionsText: "note todo", keywordsText: "new"))
+        .updatingKeywordForeground("FFFFFF")
+    let stored = try JSONDecoder().decode(UserDefinedLanguage.self, from: JSONEncoder().encode(edited))
+    #expect(stored.isDarkModeTheme)
+    #expect(stored.additionalKeywordLists["Keywords2"] == "TODO")
+    #expect(try UserDefinedLanguageIO.importLanguage(from: UserDefinedLanguageIO.exportLanguage(stored)) == stored)
+
+    let legacy = try JSONDecoder().decode(UserDefinedLanguage.self, from: Data(#"{"name":"Old","extensions":["note"]}"#.utf8))
+    #expect(!legacy.isDarkModeTheme)
+}
+
+@Test func catalogPrefersUDLMatchingAppearanceAndFallsBackToAnotherVariant() throws {
+    let light = try #require(UserDefinedLanguage(name: "Light", extensions: ["txt", "special.data", "lightonly"]))
+    let dark = try #require(UserDefinedLanguage(name: "Dark", extensions: ["txt", "special.data", "darkonly"],
+                                               isDarkModeTheme: true))
+    let catalog = LanguageCatalog.fallback.appendingUserDefinedLanguages([light, dark])
+    for filename in ["file.TXT", "SPECIAL.data"] {
+        let url = URL(fileURLWithPath: "/tmp/\(filename)")
+        #expect(catalog.detect(url: url, isDarkMode: false).name == light.name)
+        #expect(catalog.detect(url: url, isDarkMode: true).name == dark.name)
+    }
+    #expect(catalog.language(for: ".lightonly", isDarkMode: true)?.name == light.name)
+    #expect(catalog.language(for: ".darkonly", isDarkMode: false)?.name == dark.name)
+    #expect(catalog.detect(url: URL(fileURLWithPath: "/tmp/main.swift"), isDarkMode: true).name == "swift")
+}
+
 @Test func userDefinedLanguageIOImportsAndNormalizesExtensions() throws {
     let xml = """
     <UserLang name="  DemoLang  " ext=".FOO Bar foo">

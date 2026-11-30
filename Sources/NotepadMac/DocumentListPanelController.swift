@@ -1,5 +1,4 @@
 import AppKit
-import UniformTypeIdentifiers
 
 enum DocumentListAction {
     case activate
@@ -20,7 +19,9 @@ struct DocumentListItem: Equatable {
     let isActive: Bool
     let isDirty: Bool
     let isPinned: Bool
+    let status: DocumentStatus
     let representedObject: AnyObject?
+    var identity: ObjectIdentifier? { representedObject.map(ObjectIdentifier.init) }
 
     init(
         title: String,
@@ -28,6 +29,7 @@ struct DocumentListItem: Equatable {
         isActive: Bool,
         isDirty: Bool = false,
         isPinned: Bool = false,
+        status: DocumentStatus? = nil,
         representedObject: AnyObject? = nil
     ) {
         self.title = title
@@ -35,6 +37,7 @@ struct DocumentListItem: Equatable {
         self.isActive = isActive
         self.isDirty = isDirty
         self.isPinned = isPinned
+        self.status = status ?? (isDirty ? .modified : .saved)
         self.representedObject = representedObject
     }
 
@@ -51,6 +54,8 @@ struct DocumentListItem: Equatable {
             && lhs.isActive == rhs.isActive
             && lhs.isDirty == rhs.isDirty
             && lhs.isPinned == rhs.isPinned
+            && lhs.status == rhs.status
+            && lhs.identity == rhs.identity
     }
 }
 
@@ -61,7 +66,6 @@ final class DocumentListPanelController: NSObject, NSTableViewDataSource, NSTabl
     private static let panelInitialWidth: CGFloat = 500
     private static let titleCellIdentifier = NSUserInterfaceItemIdentifier("documentListTitleCell")
     private static let detailCellIdentifier = NSUserInterfaceItemIdentifier("documentListDetailCell")
-    private static let documentIconSize = NSSize(width: 16, height: 16)
 
     private let panel = NSPanel(
         contentRect: NSRect(x: 0, y: 0, width: DocumentListPanelController.panelInitialWidth, height: 420),
@@ -78,8 +82,8 @@ final class DocumentListPanelController: NSObject, NSTableViewDataSource, NSTabl
     private let saveSelectedButton = NSButton(title: "", target: nil, action: nil)
     private var items: [DocumentListItem] = []
     private var sortedItems: [DocumentListItem] = []
-    private enum SortKey { case title, detail, dirty }
-    private var sortKey: SortKey = .title
+    private enum SortKey { case title, detail }
+    private var sortKey: SortKey?
     private var sortAscending: Bool = true
     private var onSelect: ((DocumentListItem) -> Void)?
     private var onAction: ((DocumentListItem, DocumentListAction) -> Void)?
@@ -88,21 +92,6 @@ final class DocumentListPanelController: NSObject, NSTableViewDataSource, NSTabl
     static func titleText(for item: DocumentListItem) -> String {
         let prefix = item.isDirty ? "● " : (item.isPinned ? "📌 " : "")
         return prefix + item.title
-    }
-
-    static func documentIconSymbolName(for item: DocumentListItem) -> String {
-        item.isDirty ? "doc.badge.ellipsis" : "doc.text"
-    }
-
-    static func documentIcon(for item: DocumentListItem) -> NSImage {
-        let symbolName = documentIconSymbolName(for: item)
-        let description = item.isDirty ? "Modified document" : "Document"
-        let symbolImage = NSImage(systemSymbolName: symbolName, accessibilityDescription: description)
-        let sourceImage = symbolImage ?? NSWorkspace.shared.icon(for: .plainText)
-        let image = (sourceImage.copy() as? NSImage) ?? sourceImage
-        image.size = documentIconSize
-        image.isTemplate = symbolImage != nil || sourceImage.isTemplate
-        return image
     }
 
     var window: NSWindow? {
@@ -134,17 +123,13 @@ final class DocumentListPanelController: NSObject, NSTableViewDataSource, NSTabl
         onAction: ((DocumentListItem, DocumentListAction) -> Void)? = nil,
         onMultiAction: (([DocumentListItem], DocumentListAction) -> Void)? = nil
     ) {
-        self.items = items
         self.onSelect = onSelect
         self.onAction = onAction
         self.onMultiAction = onMultiAction
-        rebuildSortedItems()
-        refreshLocalizedStrings()
-        tableView.reloadData()
-        if let activeIndex = sortedItems.firstIndex(where: \.isActive) {
-            tableView.selectRowIndexes(IndexSet(integer: activeIndex), byExtendingSelection: false)
-        } else if !sortedItems.isEmpty {
-            tableView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        update(items: items)
+        if let index = sortedItems.firstIndex(where: \.isActive) ?? sortedItems.indices.first {
+            tableView.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+            tableView.scrollRowToVisible(index)
         }
         updateMultiSelectButtons()
         panel.center()
@@ -154,14 +139,19 @@ final class DocumentListPanelController: NSObject, NSTableViewDataSource, NSTabl
 
     func update(items: [DocumentListItem]) {
         guard items != self.items else { return }
+        let previous = sortedItems
+        let selection = tableView.selectedRowIndexes
         self.items = items
         rebuildSortedItems()
-        tableView.reloadData()
+        reloadRows(previous: previous, selection: selection)
         refreshLocalizedStrings()
-        updateMultiSelectButtons()
     }
 
     private func rebuildSortedItems() {
+        guard let sortKey else {
+            sortedItems = items
+            return
+        }
         sortedItems = items.sorted {
             switch sortKey {
             case .title:
@@ -170,21 +160,55 @@ final class DocumentListPanelController: NSObject, NSTableViewDataSource, NSTabl
             case .detail:
                 let cmp = $0.detail.localizedStandardCompare($1.detail)
                 return sortAscending ? cmp == .orderedAscending : cmp == .orderedDescending
-            case .dirty:
-                return sortAscending ? ($0.isDirty && !$1.isDirty) : (!$0.isDirty && $1.isDirty)
             }
         }
     }
 
     func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
-        guard let descriptor = tableView.sortDescriptors.first else { return }
-        sortAscending = descriptor.ascending
-        switch descriptor.key {
+        let previous = sortedItems
+        let selection = tableView.selectedRowIndexes
+        let descriptor = tableView.sortDescriptors.first
+        sortAscending = descriptor?.ascending ?? true
+        switch descriptor?.key {
         case "detail": sortKey = .detail
-        default: sortKey = .title
+        case "title": sortKey = .title
+        default: sortKey = nil
         }
         rebuildSortedItems()
-        tableView.reloadData()
+        reloadRows(previous: previous, selection: selection)
+    }
+
+    private func reloadRows(previous: [DocumentListItem], selection: IndexSet) {
+        let sameRowOrder = previous.count == sortedItems.count &&
+            zip(previous, sortedItems).allSatisfy { old, new in
+                if let identity = old.identity { return identity == new.identity }
+                return old.title == new.title && old.detail == new.detail
+            }
+        if previous.count == sortedItems.count {
+            let changedRows = IndexSet(sortedItems.indices.filter { previous[$0] != sortedItems[$0] })
+            if !changedRows.isEmpty {
+                tableView.reloadData(forRowIndexes: changedRows, columnIndexes: IndexSet(integersIn: 0..<tableView.numberOfColumns))
+            }
+        } else {
+            tableView.reloadData()
+        }
+
+        let oldActive = previous.firstIndex(where: \.isActive)
+        let active = sortedItems.firstIndex(where: \.isActive)
+        if let active, oldActive.map({ previous[$0].identity }) != Optional.some(sortedItems[active].identity) {
+            tableView.selectRowIndexes(IndexSet(integer: active), byExtendingSelection: false)
+            tableView.scrollRowToVisible(active)
+        } else if !sameRowOrder {
+            let selectedIDs = Set(selection.compactMap { previous.indices.contains($0) ? previous[$0].identity : nil })
+            var rows = IndexSet(sortedItems.indices.filter { index in
+                sortedItems[index].identity.map(selectedIDs.contains) ?? false
+            })
+            if rows.isEmpty, let active { rows.insert(active) }
+            tableView.selectRowIndexes(rows, byExtendingSelection: false)
+            if rows != selection, let first = rows.first {
+                tableView.scrollRowToVisible(first)
+            }
+        }
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int {
@@ -213,10 +237,9 @@ final class DocumentListPanelController: NSObject, NSTableViewDataSource, NSTabl
             cell.textField?.stringValue = item.detail
             return cell
         default:
-            let cell = tableView.makeView(withIdentifier: Self.titleCellIdentifier, owner: self) as? NSTableCellView
-                ?? makeTitleCell()
-            cell.textField?.stringValue = Self.titleText(for: item)
-            cell.imageView?.image = Self.documentIcon(for: item)
+            let cell = tableView.makeView(withIdentifier: Self.titleCellIdentifier, owner: self) as? DocumentStatusCell
+                ?? DocumentStatusCell(identifier: Self.titleCellIdentifier)
+            cell.configure(title: Self.titleText(for: item), status: item.status)
             return cell
         }
     }
@@ -310,36 +333,6 @@ final class DocumentListPanelController: NSObject, NSTableViewDataSource, NSTabl
             activateButton.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -14),
             activateButton.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -14)
         ])
-    }
-
-    private func makeTitleCell() -> NSTableCellView {
-        let cell = NSTableCellView()
-        cell.identifier = Self.titleCellIdentifier
-
-        let imageView = NSImageView()
-        let textField = NSTextField(labelWithString: "")
-        imageView.translatesAutoresizingMaskIntoConstraints = false
-        imageView.imageScaling = .scaleProportionallyDown
-        textField.translatesAutoresizingMaskIntoConstraints = false
-        textField.lineBreakMode = .byTruncatingMiddle
-
-        cell.addSubview(imageView)
-        cell.addSubview(textField)
-        cell.imageView = imageView
-        cell.textField = textField
-
-        NSLayoutConstraint.activate([
-            imageView.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4),
-            imageView.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-            imageView.widthAnchor.constraint(equalToConstant: Self.documentIconSize.width),
-            imageView.heightAnchor.constraint(equalToConstant: Self.documentIconSize.height),
-
-            textField.leadingAnchor.constraint(equalTo: imageView.trailingAnchor, constant: 6),
-            textField.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
-            textField.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
-        ])
-
-        return cell
     }
 
     private func makeDetailCell() -> NSTableCellView {

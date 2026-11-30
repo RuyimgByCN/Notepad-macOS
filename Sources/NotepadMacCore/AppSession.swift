@@ -44,11 +44,13 @@ public struct SessionTabStateRecord: Codable, Equatable, Sendable {
     public let identity: EditorTabIdentity
     public let isPinned: Bool
     public let tabColorIndex: Int?
+    public let wrapsLines: Bool?
 
-    public init(identity: EditorTabIdentity, isPinned: Bool, tabColorIndex: Int?) {
+    public init(identity: EditorTabIdentity, isPinned: Bool, tabColorIndex: Int?, wrapsLines: Bool? = nil) {
         self.identity = identity.normalized
         self.isPinned = isPinned
         self.tabColorIndex = tabColorIndex
+        self.wrapsLines = wrapsLines
     }
 }
 

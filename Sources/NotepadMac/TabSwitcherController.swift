@@ -7,7 +7,7 @@ import AppKit
 final class TabSwitcherController: NSObject {
     struct Item {
         let title: String
-        let isDirty: Bool
+        var status: DocumentStatus
         let representedObject: AnyObject?
     }
 
@@ -85,6 +85,21 @@ final class TabSwitcherController: NSObject {
         tableView.scrollRowToVisible(selectedIndex)
     }
 
+    func refreshVisibleStatuses(_ status: (Item) -> DocumentStatus) {
+        guard isVisible else { return }
+        var changedRows = IndexSet()
+        for index in items.indices {
+            let next = status(items[index])
+            if next != items[index].status {
+                items[index].status = next
+                changedRows.insert(index)
+            }
+        }
+        if !changedRows.isEmpty {
+            tableView.reloadData(forRowIndexes: changedRows, columnIndexes: IndexSet(integer: 0))
+        }
+    }
+
     func confirmAndHide() {
         guard isVisible else { return }
         let idx = tableView.selectedRow
@@ -139,10 +154,13 @@ final class TabSwitcherController: NSObject {
 extension TabSwitcherController: NSTableViewDataSource, NSTableViewDelegate {
     func numberOfRows(in tableView: NSTableView) -> Int { items.count }
 
-    func tableView(_ tableView: NSTableView, objectValueFor tableColumn: NSTableColumn?, row: Int) -> Any? {
-        guard row < items.count else { return nil }
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        guard items.indices.contains(row) else { return nil }
         let item = items[row]
-        return (item.isDirty ? "● " : "  ") + item.title
+        let cell = tableView.makeView(withIdentifier: nameCol.identifier, owner: self) as? DocumentStatusCell
+            ?? DocumentStatusCell(identifier: nameCol.identifier)
+        cell.configure(title: item.title, status: item.status)
+        return cell
     }
 
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { true }

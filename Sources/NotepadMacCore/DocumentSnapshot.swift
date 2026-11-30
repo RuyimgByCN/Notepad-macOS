@@ -9,6 +9,7 @@ public struct DocumentSnapshot: Codable, Equatable, Sendable {
     public let lineEnding: LineEnding
     public let preservesByteOrderMark: Bool
     public let languageName: String?
+    public let isLanguageExplicitlySelected: Bool?
 
     public var encoding: String.Encoding {
         String.Encoding(rawValue: encodingRawValue)
@@ -22,7 +23,8 @@ public struct DocumentSnapshot: Codable, Equatable, Sendable {
         encoding: String.Encoding,
         lineEnding: LineEnding,
         preservesByteOrderMark: Bool = false,
-        languageName: String? = nil
+        languageName: String? = nil,
+        isLanguageExplicitlySelected: Bool? = nil
     ) {
         self.id = id
         self.displayName = displayName.isEmpty ? "Untitled" : displayName
@@ -32,6 +34,7 @@ public struct DocumentSnapshot: Codable, Equatable, Sendable {
         self.lineEnding = lineEnding
         self.preservesByteOrderMark = preservesByteOrderMark
         self.languageName = languageName
+        self.isLanguageExplicitlySelected = isLanguageExplicitlySelected
     }
 }
 
@@ -45,6 +48,7 @@ extension DocumentSnapshot {
         case lineEnding
         case preservesByteOrderMark
         case languageName
+        case isLanguageExplicitlySelected
     }
 
     public init(from decoder: Decoder) throws {
@@ -57,7 +61,8 @@ extension DocumentSnapshot {
             encoding: String.Encoding(rawValue: try container.decode(UInt.self, forKey: .encodingRawValue)),
             lineEnding: try container.decode(LineEnding.self, forKey: .lineEnding),
             preservesByteOrderMark: try container.decodeIfPresent(Bool.self, forKey: .preservesByteOrderMark) ?? false,
-            languageName: try container.decodeIfPresent(String.self, forKey: .languageName)
+            languageName: try container.decodeIfPresent(String.self, forKey: .languageName),
+            isLanguageExplicitlySelected: try container.decodeIfPresent(Bool.self, forKey: .isLanguageExplicitlySelected)
         )
     }
 
@@ -71,6 +76,7 @@ extension DocumentSnapshot {
         try container.encode(lineEnding, forKey: .lineEnding)
         try container.encode(preservesByteOrderMark, forKey: .preservesByteOrderMark)
         try container.encodeIfPresent(languageName, forKey: .languageName)
+        try container.encodeIfPresent(isLanguageExplicitlySelected, forKey: .isLanguageExplicitlySelected)
     }
 }
 
@@ -83,6 +89,7 @@ public struct DocumentSnapshotDraft {
     public let lineEnding: LineEnding
     public let preservesByteOrderMark: Bool
     public let languageName: String?
+    public let isLanguageExplicitlySelected: Bool?
 
     public init(
         id: String?,
@@ -92,7 +99,8 @@ public struct DocumentSnapshotDraft {
         encoding: String.Encoding,
         lineEnding: LineEnding,
         preservesByteOrderMark: Bool = false,
-        languageName: String? = nil
+        languageName: String? = nil,
+        isLanguageExplicitlySelected: Bool? = nil
     ) {
         self.id = id
         self.displayName = displayName.isEmpty ? "Untitled" : displayName
@@ -102,6 +110,7 @@ public struct DocumentSnapshotDraft {
         self.lineEnding = lineEnding
         self.preservesByteOrderMark = preservesByteOrderMark
         self.languageName = languageName
+        self.isLanguageExplicitlySelected = isLanguageExplicitlySelected
     }
 }
 
@@ -139,7 +148,8 @@ public final class SnapshotStore {
             encoding: draft.encoding,
             lineEnding: draft.lineEnding,
             preservesByteOrderMark: draft.preservesByteOrderMark,
-            languageName: draft.languageName
+            languageName: draft.languageName,
+            isLanguageExplicitlySelected: draft.isLanguageExplicitlySelected
         )
     }
 

@@ -38,6 +38,7 @@ final class EditorWindowToolbar: NSObject, NSToolbarDelegate {
     }
 
     private weak var controller: EditorWindowController?
+    private weak var lineWrapButton: NSButton?
     private let includesFoldingCommands: Bool
 
     init(controller: EditorWindowController) {
@@ -90,6 +91,13 @@ final class EditorWindowToolbar: NSObject, NSToolbarDelegate {
 
     static func contentRowHeight(sizeStyle: Int = 0) -> CGFloat {
         sizeStyle == 1 ? 24 : 30
+    }
+
+    func updateLineWrap(enabled: Bool, wraps: Bool) {
+        guard let lineWrapButton else { return }
+        let state: NSControl.StateValue = enabled && wraps ? .on : .off
+        if lineWrapButton.state != state { lineWrapButton.state = state }
+        if lineWrapButton.isEnabled != enabled { lineWrapButton.isEnabled = enabled }
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -230,6 +238,11 @@ final class EditorWindowToolbar: NSObject, NSToolbarDelegate {
         button.action = command.action
         button.isEnabled = !command.target.isUnavailable
         button.setAccessibilityLabel(command.label)
+
+        if command.identifier == .editorToggleLineWrap {
+            button.setButtonType(.onOff)
+            lineWrapButton = button
+        }
 
         let side = sizeStyle == 1 ? CGFloat(20) : CGFloat(24)
         NSLayoutConstraint.activate([

@@ -4,6 +4,108 @@ import Testing
 @testable import NotepadMac
 
 @MainActor
+@Test func wordWrapFollowsThePooledDocumentAndItsClone() throws {
+    _ = NSApplication.shared
+    let suite = "EditorTabSwitchingTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let preferences = PreferencesStore(defaults: defaults)
+    preferences.save(AppPreferences(wrapsLines: true))
+    let first = EditorWindowController(preferencesStore: preferences, usesSharedWindow: true)
+    let second = EditorWindowController(preferencesStore: preferences, usesSharedWindow: true)
+    let presenter = EditorWindowPresenter()
+    defer {
+        presenter.remove(first); presenter.remove(second)
+        first.closeDocumentTab(); second.closeDocumentTab(); presenter.window?.close()
+    }
+    func wrapMode(_ editor: EditorSurface) throws -> Int? {
+        let surface = try #require(editor as? ScintillaEditorSurface)
+        return ScintillaDynamicBridge(target: surface.scintillaView)
+            .getGeneralProperty(ScintillaMessage.getWrapMode, parameter: 0)
+    }
+    let toggle = NSMenuItem(title: "Wrap", action: #selector(EditorWindowController.toggleLineWrap(_:)), keyEquivalent: "")
+    presenter.present(first)
+    first.toggleCloneToOtherView(nil)
+    let clone = try #require(first.clonedSurface)
+    #expect(try wrapMode(clone) == 1)
+    var savedStates = 0
+    first.onSessionStateChange = { savedStates += 1 }
+    first.toggleLineWrap(nil)
+    #expect(savedStates == 1)
+    #expect(try wrapMode(first.editorSurface) == 0)
+    #expect(try wrapMode(clone) == 0)
+    #expect(first.validateMenuItem(toggle))
+    #expect(toggle.state == .off)
+    first.toggleShowWhitespace(nil)
+    #expect(preferences.load().wrapsLines)
+
+    presenter.present(second)
+    #expect(try wrapMode(second.editorSurface) == 1)
+    #expect(second.validateMenuItem(toggle))
+    #expect(toggle.state == .on)
+    first.applyPreferences(AppPreferences(wrapsLines: true))
+    second.applyPreferences(AppPreferences(wrapsLines: false))
+    presenter.present(first)
+    #expect(try wrapMode(first.editorSurface) == 0)
+    #expect(try wrapMode(clone) == 0)
+    #expect(second.wrapsLines)
+}
+
+@MainActor
+@Test func wordWrapTargetsTheFocusedHostedDocument() throws {
+    _ = NSApplication.shared
+    let first = EditorWindowController(usesSharedWindow: true)
+    let second = EditorWindowController(usesSharedWindow: true)
+    let presenter = EditorWindowPresenter()
+    defer {
+        presenter.remove(first); presenter.remove(second)
+        first.closeDocumentTab(); second.closeDocumentTab(); presenter.window?.close()
+    }
+    first.setLineWrap(false)
+    second.setLineWrap(true)
+    presenter.present(first)
+    try #require(first.hostDocumentInOtherView(from: second))
+    let hosted = try #require(first.hostedSurface as? ScintillaEditorSurface)
+    let bridge = ScintillaDynamicBridge(target: hosted.scintillaView)
+    #expect(bridge.getGeneralProperty(ScintillaMessage.getWrapMode, parameter: 0) == 1)
+    first.focusHostedPane()
+    try #require(first.hostedPaneHasFocus)
+    first.toggleLineWrap(nil)
+    #expect(!first.wrapsLines && !second.wrapsLines)
+    #expect(bridge.getGeneralProperty(ScintillaMessage.getWrapMode, parameter: 0) == 0)
+    first.focusOtherView(nil)
+    first.toggleLineWrap(nil)
+    #expect(first.wrapsLines && !second.wrapsLines)
+    #expect(bridge.getGeneralProperty(ScintillaMessage.getWrapMode, parameter: 0) == 0)
+}
+
+@MainActor
+@Test func largeFileWrapRestrictionSurvivesRestorationAndPreferenceRefresh() throws {
+    let suite = "EditorTabSwitchingTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let preferences = PreferencesStore(defaults: defaults)
+    let prefs = AppPreferences(wrapsLines: true, largeFileSizeMB: 1)
+    preferences.save(prefs)
+    let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).txt")
+    defer { try? FileManager.default.removeItem(at: url) }
+    try String(repeating: "short file line\n", count: 72_000).write(to: url, atomically: true, encoding: .utf8)
+    let editor = try EditorWindowController(fileURL: url, languageCatalog: .fallback, styleCatalog: .empty,
+                                            preferencesStore: preferences)
+    defer { editor.closeDocumentTab(); editor.window?.close() }
+    let surface = try #require(editor.editorSurface as? ScintillaEditorSurface)
+    let bridge = ScintillaDynamicBridge(target: surface.scintillaView)
+    #expect(editor.isLargeFile)
+    editor.setLineWrap(false)
+    editor.setLineWrap(true)
+    editor.applyPreferences(prefs)
+    #expect(bridge.getGeneralProperty(ScintillaMessage.getWrapMode, parameter: 0) == 0)
+    let toggle = NSMenuItem(title: "Wrap", action: #selector(EditorWindowController.toggleLineWrap(_:)), keyEquivalent: "")
+    #expect(!editor.validateMenuItem(toggle))
+    #expect(toggle.state == .off)
+}
+
+@MainActor
 @Test(arguments: [false, true])
 func pooledScrolledCaretSurvivesPaintAndShortDocumentSwitch(wrapsLines: Bool) async throws {
     let suite = "EditorTabSwitchingTests.\(UUID().uuidString)"

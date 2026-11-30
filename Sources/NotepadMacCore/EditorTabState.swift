@@ -97,6 +97,20 @@ public struct EditorTabState: Codable, Equatable, Sendable {
         return EditorTabState(items: nextItems, activeIdentity: nextItems[replacementIndex].identity)
     }
 
+    public func moveDestination(from source: Int, toward target: Int, toGroupEdge: Bool = false) -> Int? {
+        guard items.indices.contains(source), items.indices.contains(target), source != target else { return nil }
+        let step = target > source ? 1 : -1
+        let isPinned = items[source].isPinned
+        var destination = source
+        for index in stride(from: source + step, through: target, by: step) {
+            guard items[index].isPinned == isPinned else {
+                return toGroupEdge && destination != source ? destination : nil
+            }
+            destination = index
+        }
+        return destination
+    }
+
     private static func normalizedItem(_ item: EditorTabItem) -> EditorTabItem {
         EditorTabItem(
             identity: item.identity,

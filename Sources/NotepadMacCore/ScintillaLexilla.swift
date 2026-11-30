@@ -1,14 +1,11 @@
 public extension LanguageDefinition {
     var lexillaLexerName: String? {
-        // User-defined languages (UDL) detected by their keyword group naming convention.
-        if keywordGroups.keys.contains(where: { $0.hasPrefix("udlkw") || $0.hasPrefix("udl_") }) {
-            return "user"
-        }
+        if isUserDefinedLanguage { return "user" }
         return NotepadPlusLexillaMapping.lexerName(for: name)
     }
 
     /// Returns (scintillaKeywordSetIndex, keywords) pairs in ascending index order.
-    /// UDL keyword sets map to SCE_USER_KWLIST_* slots; standard languages keep
+    /// UDL keyword sets use the compact slot order of the native user lexer; standard languages keep
     /// Notepad++ keyword class priority unless a Lexilla lexer needs a fixed slot.
     var scintillaKeywordSets: [(index: Int, keywords: [String])] {
         if isUserDefinedLanguage {
@@ -47,6 +44,12 @@ public extension LanguageDefinition {
     }
 
     var lexillaProperties: [(name: String, value: String)] {
+        if isUserDefinedLanguage {
+            return Self.udlPropertyNames.compactMap { group, property in
+                guard let words = keywordGroups[group], !words.isEmpty else { return nil }
+                return ("userDefine.\(property)", words.joined(separator: " "))
+            }
+        }
         switch name.lowercased() {
         case "xml":
             return [("lexer.xml.allow.scripts", "0")]
@@ -56,7 +59,8 @@ public extension LanguageDefinition {
     }
 
     private var isUserDefinedLanguage: Bool {
-        keywordGroups.keys.contains { $0.hasPrefix("udlkw") || $0.hasPrefix("udl_") }
+        userDefinedDarkModeTheme != nil ||
+            keywordGroups.keys.contains { $0.hasPrefix("udlkw") || $0.hasPrefix("udl_") }
     }
 
     private func xmlKeywordSetIndex(_ name: String) -> Int? {
@@ -66,33 +70,36 @@ public extension LanguageDefinition {
 
     private func udlKeywordSetIndex(_ name: String) -> Int? {
         switch name {
-        case "udl_comments":            return 0
-        case "udl_num_prefix1":         return 1
-        case "udl_num_prefix2":         return 2
-        case "udl_num_extras1":         return 3
-        case "udl_num_extras2":         return 4
-        case "udl_num_suffix1":         return 5
-        case "udl_num_suffix2":         return 6
-        case "udl_num_range":           return 7
-        case "udl_operators1":          return 8
-        case "udl_operators2":          return 9
-        case "udl_fold_code1_open":     return 10
-        case "udl_fold_code1_middle":   return 11
-        case "udl_fold_code1_close":    return 12
-        case "udl_fold_code2_open":     return 13
-        case "udl_fold_code2_middle":   return 14
-        case "udl_fold_code2_close":    return 15
-        case "udl_fold_comment_open":   return 16
-        case "udl_fold_comment_middle": return 17
-        case "udl_fold_comment_close":  return 18
-        case "udl_delimiters":          return 27
+        case "udl_operators2":          return 0
+        case "udl_fold_code2_open":     return 1
+        case "udl_fold_code2_middle":   return 2
+        case "udl_fold_code2_close":    return 3
+        case "udl_fold_comment_open":   return 4
+        case "udl_fold_comment_middle": return 5
+        case "udl_fold_comment_close":  return 6
         default: break
         }
         if name.hasPrefix("udlkw"), let n = Int(name.dropFirst(5)), (1...8).contains(n) {
-            return 18 + n  // udlkw1 -> 19 (SCE_USER_KWLIST_KEYWORDS1), ..., udlkw8 -> 26
+            return 6 + n
         }
         return nil
     }
+
+    private static let udlPropertyNames = [
+        ("udl_comments", "comments"),
+        ("udl_delimiters", "delimiters"),
+        ("udl_operators1", "operators1"),
+        ("udl_num_prefix1", "numberPrefix1"),
+        ("udl_num_prefix2", "numberPrefix2"),
+        ("udl_num_extras1", "numberExtras1"),
+        ("udl_num_extras2", "numberExtras2"),
+        ("udl_num_suffix1", "numberSuffix1"),
+        ("udl_num_suffix2", "numberSuffix2"),
+        ("udl_num_range", "numberRange"),
+        ("udl_fold_code1_open", "foldersInCode1Open"),
+        ("udl_fold_code1_middle", "foldersInCode1Middle"),
+        ("udl_fold_code1_close", "foldersInCode1Close"),
+    ]
 
     private func keywordGroupPriority(_ name: String) -> Int {
         if name == "instre1" { return 0 }

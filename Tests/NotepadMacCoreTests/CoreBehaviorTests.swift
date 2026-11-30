@@ -1696,6 +1696,21 @@ import Testing
     #expect(afterRemovingLast.activeIdentity == nil)
 }
 
+@Test func tabMovesStayWithinTheirPinnedGroup() {
+    let state = EditorTabState(items: [true, true, false, false, false].enumerated().map { index, pinned in
+        EditorTabItem(identity: .untitled(String(index)), title: "Tab \(index)", isPinned: pinned)
+    })
+    #expect(state.moveDestination(from: 0, toward: 1) == 1)
+    #expect(state.moveDestination(from: 4, toward: 2) == 2)
+    #expect(state.moveDestination(from: 1, toward: 2) == nil)
+    #expect(state.moveDestination(from: 2, toward: 1) == nil)
+    #expect(state.moveDestination(from: 0, toward: 4) == nil)
+    #expect(state.moveDestination(from: 0, toward: 4, toGroupEdge: true) == 1)
+    #expect(state.moveDestination(from: 4, toward: 0, toGroupEdge: true) == 2)
+    #expect(state.moveDestination(from: 2, toward: 0, toGroupEdge: true) == nil)
+    #expect(state.moveDestination(from: 0, toward: -1) == nil)
+}
+
 @Test func snapshotStoreWritesLoadsAndPrunesDrafts() throws {
     let directory = URL(filePath: NSTemporaryDirectory()).appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -2082,6 +2097,24 @@ private func upstreamThemesDirectoryURL() -> URL {
     let record = SessionTabStateRecord(identity: .file(url), isPinned: true, tabColorIndex: 3)
     #expect(record.isPinned == true)
     #expect(record.tabColorIndex == 3)
+}
+
+@Test func sessionRoundTripsIndependentWrapStatesAndReadsOldRecords() throws {
+    let first = URL(fileURLWithPath: "/tmp/wrapped.txt")
+    let snapshot = DocumentSnapshot(id: "nowrap", displayName: "No wrap", originalFile: nil,
+                                    backupFile: URL(fileURLWithPath: "/tmp/nowrap"), encoding: .utf8, lineEnding: .lf)
+    let session = AppSession(openFiles: [first], activeFile: first, snapshots: [snapshot], tabStates: [
+        .init(identity: .file(first), isPinned: false, tabColorIndex: nil, wrapsLines: true),
+        .init(identity: .snapshot("nowrap"), isPinned: false, tabColorIndex: nil, wrapsLines: false)
+    ])
+    let decoded = try JSONDecoder().decode(AppSession.self, from: JSONEncoder().encode(session))
+    #expect(decoded.tabState(for: .file(first))?.wrapsLines == true)
+    #expect(decoded.tabState(for: .snapshot("nowrap"))?.wrapsLines == false)
+
+    let legacy = Data(#"{"identity":{"snapshot":{"_0":"old"}},"isPinned":true,"tabColorIndex":2}"#.utf8)
+    let record = try JSONDecoder().decode(SessionTabStateRecord.self, from: legacy)
+    #expect(record.wrapsLines == nil)
+    #expect(record.isPinned && record.tabColorIndex == 2)
 }
 
 // MARK: - Regex backward search (P1 regression tests)

@@ -5,6 +5,69 @@ import Testing
 @testable import NotepadMac
 
 @MainActor
+@Test func appearanceRestylesOpenUDLAndRespectsExplicitSnapshotLanguage() throws {
+    _ = NSApplication.shared
+    let light = try #require(UserDefinedLanguage(name: "Light Notes", extensions: ["note"], keywords: ["day"]))
+        .updatingKeywordForeground("0000EE")
+    let dark = try #require(UserDefinedLanguage(name: "Dark Notes", extensions: ["note"], keywords: ["night"],
+                                               isDarkModeTheme: true)).updatingKeywordForeground("66CCFF")
+    let catalog = LanguageCatalog.fallback.appendingUserDefinedLanguages([light, dark])
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appending(path: "file.note")
+    let text = "day night\n"
+    try text.write(to: url, atomically: true, encoding: .utf8)
+    let editor = try EditorWindowController(fileURL: url, languageCatalog: catalog, styleCatalog: .empty)
+    defer { editor.closeDocumentTab(); editor.window?.close() }
+    let initialDarkMode = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    #expect(editor.languageDisplayName == (initialDarkMode ? dark.displayName : light.displayName))
+
+    editor.applyLanguageAppearance(isDarkMode: false)
+    let surface = try #require(editor.editorSurface as? ScintillaEditorSurface)
+    let bridge = ScintillaDynamicBridge(target: surface.scintillaView)
+    let lightDayStyle = try #require(bridge.getGeneralProperty(ScintillaMessage.getStyleAt, parameter: 0))
+    #expect(bridge.getGeneralProperty(ScintillaMessage.getLexer, parameter: 0) == 152)
+    #expect(lightDayStyle == 4)
+    #expect(bridge.getGeneralProperty(ScintillaMessage.styleGetFore, parameter: lightDayStyle) == 0xEE0000)
+    let selection = NSRange(location: 4, length: 5)
+    surface.setSelectedRange(selection)
+    editor.applyLanguageAppearance(isDarkMode: true)
+    #expect(editor.languageDisplayName == dark.displayName)
+    #expect(bridge.getGeneralProperty(ScintillaMessage.getStyleAt, parameter: 4) == lightDayStyle)
+    #expect(bridge.getGeneralProperty(ScintillaMessage.getStyleAt, parameter: 0) != lightDayStyle)
+    #expect(bridge.getGeneralProperty(ScintillaMessage.styleGetFore, parameter: lightDayStyle) == 0xFFCC66)
+    #expect(surface.selectedRange == selection)
+    editor.applyLanguageAppearance(isDarkMode: false)
+    #expect(editor.languageDisplayName == light.displayName)
+
+    let store = SnapshotStore(directory: directory)
+    let automatic = try store.save(DocumentSnapshotDraft(
+        id: nil, displayName: "Automatic", originalFile: url, text: text, encoding: .utf8,
+        lineEnding: .lf, languageName: light.name, isLanguageExplicitlySelected: false
+    ))
+    let restored = try EditorWindowController(snapshot: automatic, snapshotStore: store, languageCatalog: catalog,
+                                              styleCatalog: .empty)
+    defer { restored.closeDocumentTab(); restored.window?.close() }
+    restored.applyLanguageAppearance(isDarkMode: true)
+    #expect(restored.languageDisplayName == dark.displayName)
+
+    let menuItem = NSMenuItem()
+    menuItem.representedObject = light.name
+    restored.setSyntaxLanguage(menuItem)
+    restored.applyLanguageAppearance(isDarkMode: false)
+    restored.applyLanguageAppearance(isDarkMode: true)
+    #expect(restored.languageDisplayName == light.displayName)
+    let snapshot = try store.save(#require(restored.makeSnapshotDraft()))
+    #expect(snapshot.isLanguageExplicitlySelected == true)
+    let manual = try EditorWindowController(snapshot: snapshot, snapshotStore: store, languageCatalog: catalog,
+                                            styleCatalog: .empty)
+    defer { manual.closeDocumentTab(); manual.window?.close() }
+    manual.applyLanguageAppearance(isDarkMode: true)
+    #expect(manual.languageDisplayName == light.displayName)
+}
+
+@MainActor
 @Test func plainTextHighlightUsesUpstreamDefaultStyleColors() throws {
     let languageCatalog = try LanguageCatalog.load(from: upstreamLanguageModelURL())
     let styleCatalog = try StyleCatalog.load(from: upstreamStyleModelURL())
