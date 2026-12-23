@@ -26,11 +26,12 @@ public extension LanguageDefinition {
                 .sorted { $0.index < $1.index }
         }
 
-        if name.lowercased() == "fcst" {
+        if ["fcst", "r"].contains(name.lowercased()) {
+            let limit = name.lowercased() == "r" ? 3 : 6
             return keywordGroups
                 .compactMap { name, words -> (Int, [String])? in
                     let index = keywordGroupPriority(name)
-                    guard index < 6, !words.isEmpty else { return nil }
+                    guard index < limit, !words.isEmpty else { return nil }
                     return (index, words)
                 }
                 .sorted { $0.index < $1.index }
@@ -51,6 +52,8 @@ public extension LanguageDefinition {
             }
         }
         switch name.lowercased() {
+        case "cs", "java", "actionscript", "swift", "go", "javascript", "javascript.js", "typescript":
+            return [("lexer.cpp.digit.separator", "_")]
         case "xml":
             return [("lexer.xml.allow.scripts", "0")]
         default:

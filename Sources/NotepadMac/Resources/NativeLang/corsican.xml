@@ -1074,6 +1074,7 @@ Additionnal information about Corsican localization:
 					<Item id="6653" name="Culurisce u sfondulu"/>
 					<Item id="6654" name="Quadru"/>
 					<Item id="6655" name="Larghezza :"/>
+					<Item id="6280" name="Attivà u ritornu autumaticu à a linea cum’è predefinizione per ogni ducumentu"/>
 				</Scintillas>
 
 				<Scintillas2 title="Mudificazione 2">
@@ -1665,6 +1666,7 @@ Per raghjoni di sicurità, l’integrità di shortcuts.xml hà da esse verificat
 			<ShortcutsXmlTampered title="Avertimentu di sicurità" message="U schedariu shortcuts.xml pare esse statu mudificatu manualmente.
 
 Per raghjoni di sicurità, ci vole à esaminà u schedariu shortcuts.xml chì hè apertu. S’è u so cuntenutu hè currettu, impiegate l’ozzione « Cunvalidà shortcuts.xml » di u listinu « Lancià » per cunfirmallu."/>
+			<UnPin2Sort title="Dumanda d’ordine di l’unghjette" message="Ùn si pò micca ordinà i schedarii spirlati. Prima dispirlà tutti i schedarii spirlati ?"/>
 		</MessageBox>
 		<ClipboardHistory>
 			<PanelTitle name="Cronolugia di u preme’papei"/>

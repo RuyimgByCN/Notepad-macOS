@@ -25,6 +25,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
     var onTabClose: ((EditorTabIdentity) -> Void)?
     var onTabContextAction: ((EditorTabIdentity, TabContextAction) -> Void)?
     var onNewDocument: (() -> Void)?
+    var onDropTabOutsideWindow: ((EditorTabIdentity, NSPoint) -> Void)?
     var onReorderTab: ((EditorTabIdentity, Int) -> Void)?
     var onRequestPresentation: (() -> Void)?
 
@@ -725,17 +726,15 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
     }
 
     private func scheduleDocumentMapUpdate() {
-        guard documentMapPanel.isVisible else { return }
+        guard documentMapPanel.isVisible || taskListPanel.isVisible else { return }
         documentMapUpdateTimer?.invalidate()
         documentMapUpdateTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, !self.didCloseDocument else { return }
-                self.documentMapPanel.update(
-                    documentName: self.displayName,
-                    text: self.editorSurface.text,
-                    currentLine: self.caretLocation().line
-                )
-                if self.taskListPanel.isVisible {
+                if self.documentMapPanel.isVisible {
+                    self.refreshDocumentMapContents()
+                }
+                if self.taskListPanel.isVisible, !self.isLargeFile {
                     self.taskListPanel.update(
                         documentName: self.displayName,
                         text: self.editorSurface.text,
@@ -743,6 +742,27 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
                     )
                 }
             }
+        }
+    }
+
+    private func refreshDocumentMapContents() {
+        let line = caretLocation().line
+        let lineCount = documentLineCount()
+        if isLargeFile || lineCount > DocumentMapEntry.largeDocumentLineThreshold {
+            documentMapPanel.updateSampled(
+                documentName: displayName,
+                totalLines: lineCount,
+                currentLine: line,
+                linePreview: { [weak self] zeroBased in
+                    self?.editorSurface.linePreview(atZeroBasedLine: zeroBased, maxUTF8Bytes: 160) ?? ""
+                }
+            )
+        } else {
+            documentMapPanel.update(
+                documentName: displayName,
+                text: editorSurface.text,
+                currentLine: line
+            )
         }
     }
 
@@ -772,8 +792,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         updateSmartHighlight()
         updateBraceHighlight()
         if documentMapPanel.isVisible {
-            let line = caretLocation().line
-            documentMapPanel.update(documentName: displayName, text: editorSurface.text, currentLine: line)
+            documentMapPanel.highlightLine(caretLocation().line)
         }
     }
 
@@ -825,6 +844,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
     private func makeSaveAsPanel() -> NSSavePanel {
         let panel = NSSavePanel()
+        panel.delegate = self
         // Numbered tab name (新文件1 / Untitled2) + language extension
         // (upstream Notepad++ selects the matching filter + appends extension).
         panel.nameFieldStringValue = displayStrings.saveAsName(
@@ -840,16 +860,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
     }
 
     @objc func saveCopyAs(_ sender: Any?) {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = displayStrings.saveAsName(
-            fileURL: fileURL,
-            untitledBaseName: displayName,
-            preferredExtension: language.extensions.first
-        )
-        let prefs = preferencesStore.load()
-        if !prefs.defaultSaveDirectory.isEmpty {
-            panel.directoryURL = URL(fileURLWithPath: prefs.defaultSaveDirectory)
-        }
+        let panel = makeSaveAsPanel()
         panel.beginSheetModal(for: window!) { [weak self] response in
             guard response == .OK, let self, let url = panel.url else { return }
             self.saveCopy(at: url)
@@ -1174,6 +1185,29 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
               let option = TextEncodingOption(rawValue: rawValue),
               let url = fileURL
         else { return }
+        if isLargeFile {
+            editorSurface.beginStreamingUTF8Load(expectedByteCount: 0)
+            do {
+                let streamMeta = try LargeFileLoader.streamDecodedUTF8Chunks(at: url, encoding: option.encoding) { chunk in
+                    editorSurface.appendStreamingUTF8Chunk(chunk)
+                }
+                editorSurface.finishStreamingUTF8Load()
+                encoding = option.encoding
+                lineEnding = streamMeta.lineEnding
+                savePolicy = TextFileSavePolicy(preservesByteOrderMark: streamMeta.hasByteOrderMark)
+                    .converted(to: option.encoding)
+                isDirty = false
+                updateTitle()
+                updateStatus()
+            } catch {
+                editorSurface.finishStreamingUTF8Load()
+                presentMissingFeatureResource(
+                    String(format: "Failed to reload file as %@: %@",
+                           option.displayName, error.localizedDescription)
+                )
+            }
+            return
+        }
         do {
             let loaded = try TextFileCodec.read(url, forcingEncoding: option)
             encoding = loaded.encoding
@@ -3823,6 +3857,19 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         callTipPanel.showPreviousSignature()
     }
 
+    func currentFunctionSymbols() -> [FunctionListSymbol] {
+        guard !isLargeFile,
+              let definition = FunctionListDefinition.loadDefault(languageName: language.name)
+        else {
+            return []
+        }
+        return FunctionListExtractor.extract(
+            from: editorSurface.text,
+            languageName: language.name,
+            definition: definition
+        )
+    }
+
     @objc func showFunctionList(_ sender: Any?) {
         guard let definition = FunctionListDefinition.loadDefault(languageName: language.name) else {
             presentMissingFeatureResource(
@@ -3913,13 +3960,34 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
     }
 
     @objc func showDocumentMap(_ sender: Any?) {
-        documentMapPanel.show(
-            documentName: displayName,
-            text: editorSurface.text,
-            currentLine: caretLocation().line
-        ) { [weak self] entry in
-            self?.editorSurface.setSelectedRange(NSRange(location: entry.utf16Location, length: 0))
-            self?.updateStatus()
+        let onSelect: (DocumentMapEntry) -> Void = { [weak self] entry in
+            guard let self else { return }
+            if entry.utf16Location >= 0 {
+                self.editorSurface.setSelectedRange(NSRange(location: entry.utf16Location, length: 0))
+                self.updateStatus()
+            } else {
+                self.goToLine(entry.line, column: nil)
+            }
+        }
+        let line = caretLocation().line
+        let lineCount = documentLineCount()
+        if isLargeFile || lineCount > DocumentMapEntry.largeDocumentLineThreshold {
+            documentMapPanel.showSampled(
+                documentName: displayName,
+                totalLines: lineCount,
+                currentLine: line,
+                linePreview: { [weak self] zeroBased in
+                    self?.editorSurface.linePreview(atZeroBasedLine: zeroBased, maxUTF8Bytes: 160) ?? ""
+                },
+                onSelect: onSelect
+            )
+        } else {
+            documentMapPanel.show(
+                documentName: displayName,
+                text: editorSurface.text,
+                currentLine: line,
+                onSelect: onSelect
+            )
         }
     }
 
@@ -4025,7 +4093,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
         // Expand tilde and suggest completions
         let expandedPath = NSString(string: partialPath).expandingTildeInPath
-        let suggestions = pathCompletions(for: expandedPath)
+        let suggestions = Self.pathCompletions(for: expandedPath)
         guard !suggestions.isEmpty else { return }
 
         autoCompletionPanel.showCurrentFileCompletions(
@@ -4034,20 +4102,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
             documentName: displayName
         ) { [weak self] completion in
             guard let self else { return }
-            let nsCurrent = self.editorSurface.text as NSString
-            let currentLocation = min(self.editorSurface.selectedRange.location, nsCurrent.length)
-            var start = currentLocation
-            while start > 0 {
-                let charRange = nsCurrent.rangeOfComposedCharacterSequence(at: start - 1)
-                let ch = nsCurrent.substring(with: charRange)
-                guard ch.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) || "/._-~:".unicodeScalars.contains($0) }) else { break }
-                start = charRange.location
-            }
-            let nextText = nsCurrent.replacingCharacters(
-                in: NSRange(location: start, length: currentLocation - start),
-                with: completion
-            )
-            self.applyEditedText(nextText, selectedRange: NSRange(location: start + (completion as NSString).length, length: 0))
+            guard self.editorSurface.text == text else { return }
+            let range = NSRange(location: pathStart, length: pathEnd - pathStart)
+            let next = nsText.replacingCharacters(in: range, with: completion)
+            self.applyEditedText(next, selectedRange: NSRange(location: pathStart + completion.utf16.count, length: 0))
         }
     }
 
@@ -4065,25 +4123,25 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         return frequency.keys.sorted { frequency[$0]! > frequency[$1]! }
     }
 
-    private func pathCompletions(for partialPath: String) -> [String] {
-        let fileManager = FileManager.default
-        var isDir: ObjCBool = false
-
+    static func pathCompletions(for partialPath: String) -> [String] {
+        guard !partialPath.isEmpty else { return [] }
+        let manager = FileManager.default
+        var isDirectory: ObjCBool = false
         let directory: String
         let prefix: String
-
-        if fileManager.fileExists(atPath: partialPath, isDirectory: &isDir) && isDir.boolValue {
-            directory = partialPath
+        if manager.fileExists(atPath: partialPath, isDirectory: &isDirectory), isDirectory.boolValue {
+            directory = partialPath.hasSuffix("/") ? partialPath : partialPath + "/"
             prefix = ""
+        } else if let slash = partialPath.lastIndex(of: "/") {
+            directory = String(partialPath[...slash])
+            prefix = String(partialPath[partialPath.index(after: slash)...])
         } else {
-            let lastSlash = partialPath.lastIndex(of: "/") ?? partialPath.startIndex
-            directory = String(partialPath[...lastSlash])
-            prefix = String(partialPath[partialPath.index(after: lastSlash)...])
+            directory = ""
+            prefix = partialPath
         }
-
-        guard let contents = try? fileManager.contentsOfDirectory(atPath: directory) else { return [] }
-        let filtered = prefix.isEmpty ? contents : contents.filter { $0.hasPrefix(prefix) }
-        return filtered.map { directory + $0 }.sorted()
+        let base = directory.isEmpty ? manager.currentDirectoryPath : directory
+        guard let contents = try? manager.contentsOfDirectory(atPath: base) else { return [] }
+        return contents.filter { $0.hasPrefix(prefix) }.map { directory + $0 }.sorted()
     }
 
     @objc func showColumnEditor(_ sender: Any?) {
@@ -5027,6 +5085,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         tabBarView.onTabContextAction = { [weak self] identity, action in self?.onTabContextAction?(identity, action) }
         tabBarView.onRenameTab = { [weak self] _ in self?.renameDocument(nil) }
         tabBarView.onNewTab = { [weak self] in self?.onNewDocument?() }
+        tabBarView.onDropTabOutsideWindow = { [weak self] identity, point in
+            self?.onDropTabOutsideWindow?(identity, point)
+        }
         tabBarView.onReorderTab = { [weak self] identity, index in self?.onReorderTab?(identity, index) }
 
         let toolbarRow = editorToolbar.makeContentRow(sizeStyle: preferences.toolbarIconSizeStyle)
@@ -5443,25 +5504,21 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
         // Mode 1 or 3: include API catalog function/keyword names
         if autoCompleteMode == 1 || autoCompleteMode == 3 {
-            let catalog = resolveAutoCompletionCatalog()
-            if let catalog {
-                let lc = prefix.lowercased()
-                for kw in catalog.keywords where kw.name.lowercased().hasPrefix(lc) && kw.name != prefix {
-                    words.insert(kw.name)
-                }
+            if let catalog = resolveAutoCompletionCatalog() {
+                words.formUnion(catalog.inlineCandidates(prefix: prefix))
             }
         }
 
         // Mode 2 or 3: include document words
         if autoCompleteMode == 2 || autoCompleteMode == 3 {
-            let allText = editorSurface.text
+            let allText = text as String
+            let folded = prefix.lowercased()
             let pattern = try? NSRegularExpression(pattern: "\\b[A-Za-z_][A-Za-z0-9_]{" + String(threshold - 1) + ",}\\b")
             pattern?.enumerateMatches(in: allText, range: NSRange(allText.startIndex..., in: allText)) { match, _, _ in
                 guard let range = match?.range, let swRange = Range(range, in: allText) else { return }
                 let word = String(allText[swRange])
-                if word != prefix { words.insert(word) }
+                if word != prefix, word.lowercased().hasPrefix(folded) { words.insert(word) }
             }
-            words = Set(words.filter { $0.lowercased().hasPrefix(prefix.lowercased()) })
         }
 
         if words.isEmpty { return }
@@ -5540,40 +5597,75 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         let preferences = preferencesStore.load()
         let fileByteCount = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
         isLargeFile = fileByteCount.map { preferences.shouldUseLargeFileMode(byteCount: $0) } ?? false
-        let utf8File = isLargeFile ? try TextFileCodec.readUTF8DataIfValid(url) : nil
-        let loaded: LoadedTextFile?
-        if utf8File == nil {
-            loaded = try TextFileCodec.read(url, openAnsiAsUtf8: preferences.openAnsiAsUtf8)
+
+        if isLargeFile {
+            let inspection = try LargeFileLoader.inspectFile(at: url, openAnsiAsUtf8: preferences.openAnsiAsUtf8)
+            fileURL = url
+            snapshotID = nil
+            encoding = inspection.encoding
+            isLanguageExplicitlySelected = false
+            language = LanguageDetector.detect(
+                url: url, content: "", in: languageCatalog, isDarkMode: isDarkLanguageAppearance
+            )
+            editorSurface.clearLexer()
+            applyLineWrapping()
+
+            let expectedUTF8Bytes: Int
+            if inspection.encoding == .utf8 {
+                expectedUTF8Bytes = max(0, Int(clamping: inspection.byteCount - Int64(inspection.contentOffset)))
+            } else if inspection.encoding == .utf16
+                        || inspection.encoding == .utf16LittleEndian
+                        || inspection.encoding == .utf16BigEndian {
+                expectedUTF8Bytes = max(0, Int(clamping: inspection.byteCount))
+            } else {
+                expectedUTF8Bytes = max(0, Int(clamping: inspection.byteCount * 2))
+            }
+
+            editorSurface.beginStreamingUTF8Load(expectedByteCount: expectedUTF8Bytes)
+            do {
+                let streamMeta = try LargeFileLoader.streamDecodedUTF8Chunks(
+                    at: url,
+                    encoding: inspection.encoding,
+                    contentOffset: inspection.contentOffset
+                ) { chunk in
+                    editorSurface.appendStreamingUTF8Chunk(chunk)
+                }
+                editorSurface.finishStreamingUTF8Load()
+                lineEnding = streamMeta.lineEnding
+                savePolicy = TextFileSavePolicy(
+                    preservesByteOrderMark: inspection.hasByteOrderMark || streamMeta.hasByteOrderMark
+                ).converted(to: inspection.encoding)
+                if inspection.byteCount >= LargeFileLoader.recommendedReadOnlyByteThreshold {
+                    editorSurface.isReadOnly = true
+                }
+            } catch {
+                editorSurface.finishStreamingUTF8Load()
+                throw error
+            }
         } else {
-            loaded = nil
-        }
-        if fileByteCount == nil, let loaded {
-            isLargeFile = preferences.shouldUseLargeFileMode(byteCount: loaded.text.utf8.count)
-        }
-        fileURL = url
-        snapshotID = nil
-        if let utf8File {
-            encoding = .utf8
-            savePolicy = TextFileSavePolicy(preservesByteOrderMark: utf8File.hasByteOrderMark)
-            lineEnding = utf8File.lineEnding
-        } else if let loaded {
+            let loaded = try TextFileCodec.read(url, openAnsiAsUtf8: preferences.openAnsiAsUtf8)
+            if fileByteCount == nil {
+                isLargeFile = preferences.shouldUseLargeFileMode(byteCount: loaded.text.utf8.count)
+            }
+            fileURL = url
+            snapshotID = nil
             encoding = loaded.encoding
             savePolicy = TextFileSavePolicy.loaded(loaded)
             lineEnding = loaded.lineEnding
-        }
-        isLanguageExplicitlySelected = false
-        language = LanguageDetector.detect(
-            url: url, content: loaded?.text ?? "", in: languageCatalog, isDarkMode: isDarkLanguageAppearance
-        )
-        if isLargeFile {
-            editorSurface.clearLexer()
-        }
-        applyLineWrapping()
-        if let utf8File {
-            editorSurface.replaceText(withUTF8Data: utf8File.data, contentOffset: utf8File.contentOffset)
-        } else if let loaded {
+            isLanguageExplicitlySelected = false
+            language = LanguageDetector.detect(
+                url: url, content: loaded.text, in: languageCatalog, isDarkMode: isDarkLanguageAppearance
+            )
+            if isLargeFile {
+                editorSurface.clearLexer()
+            }
+            applyLineWrapping()
             editorSurface.text = loaded.text
+            if !isLargeFile {
+                scheduleUrlHighlightUpdate(preloadedText: loaded.text)
+            }
         }
+
         bookmarks = bookmarks.clamped(toLineCount: documentLineCount())
         editorSurface.syncBookmarkMarkers(bookmarks)
         isDirty = false
@@ -5582,9 +5674,6 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
             highlight()
         }
         updateStatus()
-        if !isLargeFile, let loaded {
-            scheduleUrlHighlightUpdate(preloadedText: loaded.text)
-        }
         startFileMonitoring(for: url)
     }
 
@@ -5627,7 +5716,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
     @discardableResult
     private func save(to url: URL) -> Bool {
-        if trimTrailingSpacesOnSave {
+        if !isLargeFile, trimTrailingSpacesOnSave {
             let current = editorSurface.text
             let result = TextEditCommands.trimTrailingWhitespace(
                 in: current,
@@ -5655,20 +5744,33 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
                 try? FileManager.default.copyItem(at: url, to: backupURL)
             }
             let nextSavePolicy = savePolicy.converted(to: encoding)
-            try TextFileCodec.write(
-                editorSurface.text,
-                to: url,
-                encoding: encoding,
-                lineEnding: lineEnding,
-                includeByteOrderMark: nextSavePolicy.includeByteOrderMark(for: encoding)
-            )
+            if isLargeFile {
+                try LargeFileLoader.writeStreamingUTF8(
+                    to: url,
+                    encoding: encoding,
+                    lineEnding: lineEnding,
+                    includeByteOrderMark: nextSavePolicy.includeByteOrderMark(for: encoding)
+                ) { emit in
+                    try editorSurface.streamUTF8Bytes(chunkSize: LargeFileLoader.defaultChunkSize, emit)
+                }
+            } else {
+                try TextFileCodec.write(
+                    editorSurface.text,
+                    to: url,
+                    encoding: encoding,
+                    lineEnding: lineEnding,
+                    includeByteOrderMark: nextSavePolicy.includeByteOrderMark(for: encoding)
+                )
+            }
             savePolicy = nextSavePolicy
             fileURL = url
             snapshotID = nil
             if !isLanguageExplicitlySelected { language = detectLanguage() }
             isDirty = false
             updateTitle()
-            highlight()
+            if !isLargeFile {
+                highlight()
+            }
             updateStatus()
             startFileMonitoring(for: url)
             return true
@@ -5681,13 +5783,24 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
     private func saveCopy(at url: URL) {
         do {
             let nextSavePolicy = savePolicy.converted(to: encoding)
-            try TextFileCodec.write(
-                editorSurface.text,
-                to: url,
-                encoding: encoding,
-                lineEnding: lineEnding,
-                includeByteOrderMark: nextSavePolicy.includeByteOrderMark(for: encoding)
-            )
+            if isLargeFile {
+                try LargeFileLoader.writeStreamingUTF8(
+                    to: url,
+                    encoding: encoding,
+                    lineEnding: lineEnding,
+                    includeByteOrderMark: nextSavePolicy.includeByteOrderMark(for: encoding)
+                ) { emit in
+                    try editorSurface.streamUTF8Bytes(chunkSize: LargeFileLoader.defaultChunkSize, emit)
+                }
+            } else {
+                try TextFileCodec.write(
+                    editorSurface.text,
+                    to: url,
+                    encoding: encoding,
+                    lineEnding: lineEnding,
+                    includeByteOrderMark: nextSavePolicy.includeByteOrderMark(for: encoding)
+                )
+            }
         } catch {
             presentError(error)
         }
@@ -6618,8 +6731,27 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
     // MARK: - File compare accessors
 
+    /// Populate an untitled document from standard input without triggering unnecessary noise.
+    func populateFromStandardInput(_ text: String) {
+        lineEnding = LineEnding.detect(in: text)
+        editorSurface.text = text
+        isDirty = !text.isEmpty
+        updateTitle()
+        highlight()
+        updateStatus()
+    }
+
     /// Plain text of the document, for use by the compare window.
     var documentPlainText: String { editorSurface.text }
+
+    /// Currently selected plain text, if non-empty.
+    var selectedPlainText: String? {
+        let range = editorSurface.selectedRange
+        guard range.length > 0 else { return nil }
+        let nsText = editorSurface.text as NSString
+        guard NSMaxRange(range) <= nsText.length else { return nil }
+        return nsText.substring(with: range)
+    }
 
     /// A title suitable for the compare window (filename or untitled name).
     var compareDisplayName: String { displayName }
@@ -6680,5 +6812,18 @@ private extension String.Encoding {
             locale: Locale.current,
             "\(rawValue)"
         )
+    }
+}
+
+extension EditorWindowController: NSOpenSavePanelDelegate {
+    // Resolve the proposed name before AppKit checks for existing files.
+    func panel(_ sender: Any, userEnteredFilename filename: String, confirmed okFlag: Bool) -> String? {
+        let leaf = (filename as NSString).lastPathComponent
+        guard okFlag, !leaf.isEmpty, !leaf.hasPrefix("."), !leaf.hasSuffix("."),
+              (leaf as NSString).pathExtension.isEmpty,
+              let ext = language.extensions.first, !ext.isEmpty,
+              ext.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" })
+        else { return filename }
+        return filename + "." + ext
     }
 }

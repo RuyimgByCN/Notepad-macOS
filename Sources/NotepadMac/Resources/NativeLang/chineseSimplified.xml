@@ -1040,6 +1040,7 @@ Translation note:
 					<Item id="6653" name="背景高亮"/>
 					<Item id="6654" name="边框高亮"/>
 					<Item id="6655" name="宽度:"/>
+					<Item id="6280" name="启用所有文档默认自动换行"/>
 				</Scintillas>
 
 				<Scintillas2 title="编辑2">

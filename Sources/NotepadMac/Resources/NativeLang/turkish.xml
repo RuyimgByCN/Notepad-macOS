@@ -1049,6 +1049,7 @@
 					<Item id="6653" name="Arka Planı Vurgula"/>
 					<Item id="6654" name="Çerçeve"/>
 					<Item id="6655" name="Genişlik:"/>
+					<Item id="6280" name="Her Dosya İçin Varsayılan Olarak Sözcük Kaydırmayı Etkinleştir"/>
 				</Scintillas>
 
 				<Scintillas2 title="Düzenleme 2">
@@ -1643,6 +1644,7 @@ Güvenlik dolayısıyla, shortcuts.xml veri bütünlüğü kontrol edilecektir. 
 			<ShortcutsXmlTampered title="Güvenlik Uyarısı" message="shortcuts.xml dosyası elle düzenlenmiş gibi duruyor.
 
 Güvenlik dolayısıyla, açılan shortcuts.xml dosyasını gözden geçirin. Eğer dosya içeriği normalse, doğrulamak için &quot;Çalıştır&quot; menüsünden &quot;shortcuts.xml Dosyasını Doğrula&quot; seçeneğini kullanın."/>
+			<UnPin2Sort title="Sekmeleri sırala sorusu" message="Sabitlenmiş dosyalar sıralanamaz. Öncelikle tüm sabitlenmiş dosyaların sabitlemesi kaldırılsın mı?"/>
 		</MessageBox>
 		<ClipboardHistory>
 			<PanelTitle name="Pano Geçmişi"/>

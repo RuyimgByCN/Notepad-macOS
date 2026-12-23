@@ -1053,6 +1053,7 @@ Translation note:
 					<Item id="6653" name="Hintergrund hervorheben"/>
 					<Item id="6654" name="Rahmen"/>
 					<Item id="6655" name="Breite:"/>
+					<Item id="6280" name="Zeilenumbruch standardmäßig für jedes Dokument aktivieren"/>
 				</Scintillas>
 
 				<Scintillas2 title="Bearbeiten 2">
@@ -1652,6 +1653,7 @@ Aus Sicherheitsgründen wird die Integrität der Datei 'shortcuts.xml' überprü
 			<ShortcutsXmlTampered title="Sicherheitswarnung" message="Die Datei 'shortcuts.xml' dürfte manuell verändert worden sein.
 
 Aus Sicherheitsgründen bitte die geöffnete Datei 'shortcuts.xml' überprüfen. Wenn der Dateiinhalt in Ordnung ist, verwende 'Überprüfe shortcuts' aus dem Menü 'Ausführen' um das zu bestätigen."/>
+			<UnPin2Sort title="Frage zur Tab-Sortierung" message="Angeheftete Dateien können nicht sortiert werden. Sollen zuerst alle Dateien gelöst werden?"/>
 		</MessageBox>
 		<ClipboardHistory>
 			<PanelTitle name="Zwischenablage"/>

@@ -1044,6 +1044,7 @@ Translation note:
 					<Item id="6653" name="Destacar fundo"/>
 					<Item id="6654" name="Enquadrado"/>
 					<Item id="6655" name="Largura:"/>
+					<Item id="6280" name="Habilitar quebras de linhas automáticas por padrão para cada documento"/>
 				</Scintillas>
 
 				<Scintillas2 title="Edição 2">
@@ -1643,6 +1644,7 @@ Por motivos de segurança, a integridade do arquivo shortcuts.xml será checada.
 		<ShortcutsXmlTampered title="Aviso de Segurança" message="O arquivo shortcuts.xml parece ter sido alterado manualmente.
 
 Por motivos de segurança, revise o arquivo aberto shortcuts.xml. Se o conteúdo do arquivo estiver OK, use &quot;Validar shortcuts.xml&quot; do menu &quot;Executar&quot;para confirmar."/>
+		<UnPin2Sort title="Pergunta sobre classificação de abas" message="Não é possível classificar abas afixadas. Desafixar todas as abas afixadas antes?"/>
 		</MessageBox>
 		<ClipboardHistory>
 			<PanelTitle name="Histórico da área de transferência"/>

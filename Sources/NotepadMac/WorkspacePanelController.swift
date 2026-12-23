@@ -163,6 +163,28 @@ final class WorkspacePanelController: NSWindowController, NSOutlineViewDataSourc
         reloadWorkspace?()
     }
 
+    var workspaceRootURLs: [URL] {
+        var roots: [URL] = []
+        if let folderWorkspaceRootURL {
+            roots.append(folderWorkspaceRootURL)
+        }
+        if let projects = workspace?.projects {
+            for project in projects {
+                for child in project.children where child.kind == .folder {
+                    if let url = child.url {
+                        roots.append(url)
+                    }
+                }
+            }
+        }
+        var seen: Set<String> = []
+        return roots.filter { seen.insert($0.standardizedFileURL.path).inserted }
+    }
+
+    var workspaceFileURLs: [URL] {
+        workspace?.allFileURLs() ?? []
+    }
+
     func locateFile(_ url: URL) {
         guard workspace != nil else { return }
         // Walk the tree to find and select the matching file node

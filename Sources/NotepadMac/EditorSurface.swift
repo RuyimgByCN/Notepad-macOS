@@ -65,6 +65,11 @@ protocol EditorSurface: AnyObject {
     var foldState: FoldState { get }
 
     func replaceText(withUTF8Data data: Data, contentOffset: Int)
+    func beginStreamingUTF8Load(expectedByteCount: Int)
+    func appendStreamingUTF8Chunk(_ data: Data)
+    func finishStreamingUTF8Load()
+    func streamUTF8Bytes(chunkSize: Int, _ body: (UnsafeBufferPointer<UInt8>) throws -> Void) throws
+    func linePreview(atZeroBasedLine line: Int, maxUTF8Bytes: Int) -> String
     func setSelectedRange(_ range: NSRange)
     func deleteSelection()
     /// Searches and selects a match without materializing the full document.
@@ -340,8 +345,61 @@ final class TextViewEditorSurface: EditorSurface {
 
     var selectedLineCount: Int? { nil }
 
+    private var streamingBuffer: Data?
+
     func replaceText(withUTF8Data data: Data, contentOffset: Int) {
         text = String(decoding: data.dropFirst(contentOffset), as: UTF8.self)
+    }
+
+    func beginStreamingUTF8Load(expectedByteCount: Int) {
+        var data = Data()
+        if expectedByteCount > 0 {
+            data.reserveCapacity(min(expectedByteCount, 64 * 1024 * 1024))
+        }
+        streamingBuffer = data
+    }
+
+    func appendStreamingUTF8Chunk(_ data: Data) {
+        streamingBuffer?.append(data)
+    }
+
+    func finishStreamingUTF8Load() {
+        guard let buffer = streamingBuffer else { return }
+        streamingBuffer = nil
+        text = String(decoding: buffer, as: UTF8.self)
+    }
+
+    func streamUTF8Bytes(chunkSize: Int, _ body: (UnsafeBufferPointer<UInt8>) throws -> Void) throws {
+        let data = Data(textView.string.utf8)
+        guard !data.isEmpty else { return }
+        let effectiveChunk = max(64, chunkSize)
+        try data.withUnsafeBytes { raw in
+            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return }
+            var offset = 0
+            while offset < raw.count {
+                let remaining = raw.count - offset
+                let requested = min(effectiveChunk, remaining)
+                var validLength = utf8AlignedSliceLength(
+                    bytes: base.advanced(by: offset),
+                    requested: requested,
+                    totalRemaining: remaining
+                )
+                if validLength == 0 {
+                    validLength = requested
+                }
+                try body(UnsafeBufferPointer(start: base.advanced(by: offset), count: validLength))
+                offset += validLength
+            }
+        }
+    }
+
+    func linePreview(atZeroBasedLine line: Int, maxUTF8Bytes: Int) -> String {
+        guard line >= 0, maxUTF8Bytes > 0 else { return "" }
+        let lines = textView.string.components(separatedBy: .newlines)
+        guard line < lines.count else { return "" }
+        let raw = lines[line]
+        guard raw.utf8.count > maxUTF8Bytes else { return raw }
+        return String(decoding: raw.utf8.prefix(maxUTF8Bytes), as: UTF8.self)
     }
 
     var liveRectangularSelection: RectangularSelectionLiveMetadata? {
@@ -998,6 +1056,8 @@ final class ScintillaEditorSurface: EditorSurface {
         }
     }
 
+    private var streamingSavedReadOnly = false
+
     func replaceText(withUTF8Data data: Data, contentOffset: Int) {
         isProgrammaticTextSet = true
         defer { isProgrammaticTextSet = false }
@@ -1006,6 +1066,98 @@ final class ScintillaEditorSurface: EditorSurface {
             replaceDocumentBytes(rawBuffer.baseAddress?.advanced(by: offset), count: rawBuffer.count - offset)
         }
         cachedDocumentText = nil
+    }
+
+    func beginStreamingUTF8Load(expectedByteCount: Int) {
+        isProgrammaticTextSet = true
+        streamingSavedReadOnly = isReadOnly
+        if streamingSavedReadOnly {
+            isReadOnly = false
+        }
+        bridge.setGeneralProperty(ScintillaMessage.setUndoCollection, parameter: 0, value: 0)
+        bridge.setGeneralProperty(ScintillaMessage.clearAll, parameter: 0, value: 0)
+        if expectedByteCount > 0 {
+            bridge.setGeneralProperty(ScintillaMessage.allocate, parameter: CLong(expectedByteCount), value: 0)
+        }
+    }
+
+    func appendStreamingUTF8Chunk(_ data: Data) {
+        guard !data.isEmpty else { return }
+        data.withUnsafeBytes { rawBuffer in
+            guard let base = rawBuffer.baseAddress else { return }
+            bridge.setReferenceProperty(
+                ScintillaMessage.appendText,
+                parameter: CLong(rawBuffer.count),
+                value: base
+            )
+        }
+    }
+
+    func finishStreamingUTF8Load() {
+        if streamingSavedReadOnly {
+            isReadOnly = true
+            streamingSavedReadOnly = false
+        }
+        bridge.setGeneralProperty(ScintillaMessage.setUndoCollection, parameter: 1, value: 0)
+        bridge.setGeneralProperty(ScintillaMessage.emptyUndoBuffer, parameter: 0, value: 0)
+        bridge.setGeneralProperty(ScintillaMessage.setSavePoint, parameter: 0, value: 0)
+        bridge.setGeneralProperty(ScintillaMessage.gotoPos, parameter: 0, value: 0)
+        cachedDocumentText = nil
+        isProgrammaticTextSet = false
+    }
+
+    func streamUTF8Bytes(chunkSize: Int, _ body: (UnsafeBufferPointer<UInt8>) throws -> Void) throws {
+        let totalLength = Int(bridge.getGeneralProperty(ScintillaMessage.getLength, parameter: 0) ?? 0)
+        guard totalLength > 0 else { return }
+        let effectiveChunk = max(64, chunkSize)
+        var offset = 0
+        while offset < totalLength {
+            let remaining = totalLength - offset
+            let requested = min(effectiveChunk, remaining)
+            guard let address = bridge.integerMessage(
+                ScintillaMessage.getRangePointer,
+                wParam: CLong(offset),
+                lParam: CLong(requested)
+            ), let bytes = UnsafePointer<UInt8>(bitPattern: address) else {
+                break
+            }
+            var validLength = utf8AlignedSliceLength(
+                bytes: bytes,
+                requested: requested,
+                totalRemaining: remaining
+            )
+            if validLength == 0 {
+                validLength = requested
+            }
+            try body(UnsafeBufferPointer(start: bytes, count: validLength))
+            offset += validLength
+        }
+    }
+
+    func linePreview(atZeroBasedLine line: Int, maxUTF8Bytes: Int) -> String {
+        guard line >= 0, maxUTF8Bytes > 0 else { return "" }
+        let start = bridge.getGeneralProperty(ScintillaMessage.positionFromLine, parameter: line) ?? -1
+        let end = bridge.getGeneralProperty(ScintillaMessage.getLineEndPosition, parameter: line) ?? -1
+        guard start >= 0, end > start else { return "" }
+        let totalLineBytes = Int(end - start)
+        let clampedLength = min(totalLineBytes, maxUTF8Bytes)
+        guard clampedLength > 0,
+              let address = bridge.integerMessage(
+                ScintillaMessage.getRangePointer,
+                wParam: start,
+                lParam: CLong(clampedLength)
+              ),
+              let bytes = UnsafePointer<UInt8>(bitPattern: address) else {
+            return ""
+        }
+
+        let validLength = utf8AlignedSliceLength(
+            bytes: bytes,
+            requested: clampedLength,
+            totalRemaining: totalLineBytes
+        )
+        guard validLength > 0 else { return "" }
+        return String(decoding: UnsafeBufferPointer(start: bytes, count: validLength), as: UTF8.self)
     }
 
     private func replaceDocumentBytes(_ baseAddress: UnsafeRawPointer?, count: Int) {
@@ -1732,6 +1884,18 @@ final class ScintillaEditorSurface: EditorSurface {
             bridge.setGeneralProperty(ScintillaMessage.clearDocumentStyle, parameter: 0, value: 0)
             configureFoldingProperties()
             configureLexillaProperties(for: language)
+            if language.lexillaLexerName == "r" {
+                // Each new R lexer starts without substyles. The theme reserves 128...135.
+                let identifier: CLong = 9 // SCE_R_IDENTIFIER
+                bridge.setGeneralProperty(ScintillaMessage.allocateSubStyles, parameter: identifier, value: 8)
+                if bridge.getGeneralProperty(ScintillaMessage.getSubStylesStart, parameter: identifier) == 128 {
+                    for index in 1...8 {
+                        guard let words = language.keywordGroups["substyle\(index)"] else { continue }
+                        bridge.setStringProperty(ScintillaMessage.setIdentifiers, parameter: 127 + index,
+                                                 value: words.joined(separator: " "))
+                    }
+                }
+            }
         } else {
             bridge.setReferenceProperty(ScintillaMessage.setILexer, parameter: 0, value: nil)
         }
@@ -3833,7 +3997,7 @@ final class ScintillaEditorSurface: EditorSurface {
             bridge.setStringProperty(ScintillaMessage.styleSetFont, parameter: styleID, value: fontName)
         }
 
-        if let fontSize = style.fontSize {
+        if let fontSize = LexerStyle.validFontSize(style.fontSize) {
             bridge.setGeneralProperty(ScintillaMessage.styleSetSize, parameter: styleID, value: CLong(fontSize))
         }
 
@@ -4143,6 +4307,10 @@ enum ScintillaMessage {
     static let contractedFoldNext: Int32 = 2618
     static let braceMatch: Int32 = 2353
     static let setKeywords: Int32 = 4005
+    static let allocateSubStyles: Int32 = 4020
+    static let getSubStylesStart: Int32 = 4021
+    static let setIdentifiers: Int32 = 4024
+    static let getStyleIndexAt: Int32 = 2038
     static let setILexer: Int32 = 4033
     static let setLexerLanguage: Int32 = 4005
     static let setLexer: Int32 = 4001
@@ -4449,4 +4617,31 @@ private enum ScintillaMarkerSymbol {
     static let circleMinus: CLong = 20
     static let circleMinusConnected: CLong = 21
     static let background: CLong = 22  // SC_MARK_BACKGROUND: tints the whole line
+}
+
+private func utf8AlignedSliceLength(bytes: UnsafePointer<UInt8>, requested: Int, totalRemaining: Int) -> Int {
+    guard requested > 0 else { return 0 }
+    var validLength = requested
+    if validLength < totalRemaining {
+        var scan = validLength - 1
+        let minScan = max(0, validLength - 4)
+        while scan >= minScan {
+            let b = bytes[scan]
+            if b & 0xC0 != 0x80 {
+                let expected: Int
+                if b < 0x80 { expected = 1 }
+                else if b >= 0xC2 && b <= 0xDF { expected = 2 }
+                else if b >= 0xE0 && b <= 0xEF { expected = 3 }
+                else if b >= 0xF0 && b <= 0xF4 { expected = 4 }
+                else { expected = 1 }
+                if validLength - scan < expected {
+                    validLength = scan
+                }
+                break
+            }
+            if scan == minScan { break }
+            scan -= 1
+        }
+    }
+    return validLength
 }

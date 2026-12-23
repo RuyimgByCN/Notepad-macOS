@@ -190,6 +190,8 @@ private enum NativeLangLookup {
         "help.debugInfo": .command("47012"),
         "help.about": .command("47000"),
         "run.command": .command("49000"),
+        "preferences.wrapLines": .dialogEntry("Dialog/Preference/Scintillas/Item/6280"),
+        "window.sortTabs": .dialogEntry("Dialog/Window/Item/7004"),
         "preferences.panelTitle": .preferenceTitle,
         "preferences.section.localization": .preferenceGlobalItem("6123"),
         "preferences.localization": .preferenceGlobalItem("6123")

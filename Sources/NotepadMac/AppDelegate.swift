@@ -30,7 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// each window during the quit sequence.
     var applicationIsTerminating: Bool { isTerminating }
     private var newDocumentCounter = 0
-    private var windowSortMode = AppMenu.WindowSortMode.none
+    private(set) var windowSortMode = AppMenu.WindowSortMode.none
     private var tabState = EditorTabState()
     private var languageCatalog = LanguageCatalog.loadDefault()
     private var themeCatalog = ThemeCatalog(themes: [])
@@ -91,6 +91,8 @@ private var appearanceObservation: NSKeyValueObservation?
     }
     private lazy var documentListPanel = DocumentListPanelController()
     private lazy var windowsDialog = WindowsDialogController()
+    private lazy var quickOpenPanel = QuickOpenPanelController()
+    private lazy var commandPalettePanel = CommandPalettePanelController()
     private let documentPeeker = DocumentPeekerController()
     private lazy var tabSwitcher = TabSwitcherController()
     private var mruList: [EditorWindowController] = []
@@ -159,6 +161,7 @@ private var appearanceObservation: NSKeyValueObservation?
 
     private var pendingCompareLeft: PendingCompareSide?
     private var pendingCompareRight: PendingCompareSide?
+    private var hasCompletedSessionBootstrap = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         finishLaunchingIfNeeded()
@@ -256,17 +259,34 @@ private var appearanceObservation: NSKeyValueObservation?
             return
         }
 
-        if parsedArgs.noSession {
-            newDocument(nil)
-        } else if let sessionURL = parsedArgs.openSessionURL {
+        hasCompletedSessionBootstrap = true
+        var openedTargets: [(controller: EditorWindowController, target: CommandLineArgs.FileTarget)] = []
+
+        if let sessionURL = parsedArgs.openSessionURL, !parsedArgs.noSession {
             loadSessionFile(sessionURL)
-        } else if parsedArgs.fileURLs.isEmpty && parsedArgs.newFileURLs.isEmpty {
-            restoreSessionOrNewDocument()
+        } else if !parsedArgs.hasLaunchTargets {
+            if parsedArgs.noSession { newDocument(nil) }
+            else { restoreSessionOrNewDocument() }
         } else {
-            parsedArgs.fileURLs.forEach { openFile($0) }
+            for target in parsedArgs.fileTargets {
+                if let controller = openFile(target.url, persistSession: true) {
+                    openedTargets.append((controller, target))
+                }
+            }
             promptToCreateNewFiles(parsedArgs.newFileURLs)
+            for folderURL in parsedArgs.folderURLs {
+                loadWorkspaceFolder(folderURL)
+            }
+            if parsedArgs.readStdin {
+                let data = FileHandle.standardInput.readDataToEndOfFile()
+                let stdinText = String(data: data, encoding: .utf8)
+                    ?? TextFileCodec.decode(data, encoding: .windowsCP1252)
+                    ?? String(decoding: data, as: UTF8.self)
+                let controller = makeNewDocument()
+                controller.populateFromStandardInput(stdinText)
+            }
         }
-        restoreWorkspace()
+        if !parsedArgs.noSession { restoreWorkspace() }
 
         // Apply command-line view options (deferred to let windows settle)
         DispatchQueue.main.async { [weak self] in
@@ -284,6 +304,11 @@ private var appearanceObservation: NSKeyValueObservation?
             if let langName = parsedArgs.languageName {
                 active?.setLanguage(named: langName)
             }
+            for entry in openedTargets {
+                if let line = entry.target.line {
+                    entry.controller.goToLine(line, column: entry.target.column)
+                }
+            }
             if let pos = parsedArgs.gotoPosition {
                 active?.goToScintillaPosition(pos)
             } else if let line = parsedArgs.gotoLine {
@@ -292,7 +317,12 @@ private var appearanceObservation: NSKeyValueObservation?
             // Apply -x/-y window position
             if let x = parsedArgs.windowX, let window = active?.window {
                 let y = parsedArgs.windowY.map { CGFloat($0) } ?? window.frame.origin.y
-                window.setFrameOrigin(NSPoint(x: CGFloat(x), y: y))
+                let origin = NSPoint(x: CGFloat(x), y: y)
+                let screen = NSScreen.screens.first { $0.frame.contains(origin) } ?? window.screen ?? NSScreen.main
+                if let screen {
+                    let frame = NSRect(origin: origin, size: window.frame.size)
+                    window.setFrame(InstancePlacement.constrained(frame, to: screen.visibleFrame), display: true)
+                }
             }
         }
         NSApp.activate(ignoringOtherApps: true)
@@ -399,6 +429,12 @@ private var appearanceObservation: NSKeyValueObservation?
             return activeEditorController()?.sessionFileURL != nil
         case #selector(showDocumentList(_:)):
             return !windows.isEmpty
+        case #selector(compareActiveWithDisk(_:)):
+            return activeEditorController()?.sessionFileURL != nil
+        case #selector(compareActiveWithClipboard(_:)):
+            return activeEditorController() != nil
+        case #selector(compareSelectionWithClipboard(_:)):
+            return activeEditorController()?.selectedPlainText != nil
         case #selector(moveToOtherView(_:)):
             if let current = activeEditorController() {
                 return current.hostedController != nil
@@ -847,9 +883,130 @@ private var appearanceObservation: NSKeyValueObservation?
         )
     }
 
+    /// Search > Compare > Compare Active Document with Saved on Disk.
+    @objc func compareActiveWithDisk(_ sender: Any?) {
+        guard let active = activeEditorController(), let url = active.sessionFileURL else {
+            presentSimpleAlert(
+                title: Localization.string(.diffMenu, default: "Compare"),
+                message: Localization.string(.diffNoDiskFileMessage, default: "The active document has not been saved to disk yet.")
+            )
+            return
+        }
+        do {
+            try DiffGuard.validateFile(at: url)
+            let disk = try TextFileCodec.read(url)
+            let diskTitle = String(
+                format: Localization.string(.diffDiskSuffix, default: "%@ (Disk)"),
+                active.compareDisplayName
+            )
+            let currentTitle = String(
+                format: Localization.string(.diffCurrentSuffix, default: "%@ (Current)"),
+                active.compareDisplayName
+            )
+            presentCompare(
+                leftText: disk.text,
+                leftTitle: diskTitle,
+                rightText: active.documentPlainText,
+                rightTitle: currentTitle,
+                leftURL: url,
+                rightURL: url,
+                leftEncoding: disk.encoding,
+                rightEncoding: active.documentEncoding
+            )
+        } catch let error as DiffValidationError {
+            presentDiffValidationError(error)
+        } catch {
+            NSApp.presentError(error)
+        }
+    }
+
+    /// Search > Compare > Compare Active Document with Clipboard.
+    @objc func compareActiveWithClipboard(_ sender: Any?) {
+        guard let active = activeEditorController() else { return }
+        guard let clipboardText = NSPasteboard.general.string(forType: .string), !clipboardText.isEmpty else {
+            presentSimpleAlert(
+                title: Localization.string(.diffMenu, default: "Compare"),
+                message: Localization.string(.diffEmptyClipboardMessage, default: "The clipboard does not contain any text.")
+            )
+            return
+        }
+        presentCompare(
+            leftText: clipboardText,
+            leftTitle: Localization.string(.diffClipboardTitle, default: "Clipboard"),
+            rightText: active.documentPlainText,
+            rightTitle: active.compareDisplayName,
+            leftURL: nil,
+            rightURL: active.compareFileURL,
+            leftEncoding: .utf8,
+            rightEncoding: active.documentEncoding
+        )
+    }
+
+    /// Search > Compare > Compare Selection with Clipboard.
+    @objc func compareSelectionWithClipboard(_ sender: Any?) {
+        guard let active = activeEditorController(), let selection = active.selectedPlainText else {
+            presentSimpleAlert(
+                title: Localization.string(.diffMenu, default: "Compare"),
+                message: Localization.string(.diffEmptySelectionMessage, default: "Select text in the active document before comparing with clipboard.")
+            )
+            return
+        }
+        guard let clipboardText = NSPasteboard.general.string(forType: .string), !clipboardText.isEmpty else {
+            presentSimpleAlert(
+                title: Localization.string(.diffMenu, default: "Compare"),
+                message: Localization.string(.diffEmptyClipboardMessage, default: "The clipboard does not contain any text.")
+            )
+            return
+        }
+        let selectionTitle = String(
+            format: Localization.string(.diffSelectionTitle, default: "%@ (Selection)"),
+            active.compareDisplayName
+        )
+        presentCompare(
+            leftText: clipboardText,
+            leftTitle: Localization.string(.diffClipboardTitle, default: "Clipboard"),
+            rightText: selection,
+            rightTitle: selectionTitle,
+            leftURL: nil,
+            rightURL: nil,
+            leftEncoding: .utf8,
+            rightEncoding: active.documentEncoding
+        )
+    }
+
+    private func presentDiffValidationError(_ error: DiffValidationError) {
+        let message: String
+        switch error {
+        case let .binaryContent(title):
+            message = String(
+                format: Localization.string(
+                    .diffBinaryRejectedMessage,
+                    default: "\"%@\" appears to be a binary file and cannot be compared as text."
+                ),
+                title
+            )
+        case let .exceedsSizeLimit(title, actualBytes, limitBytes):
+            let actualStr = ByteCountFormatter.string(fromByteCount: Int64(actualBytes), countStyle: .file)
+            let limitStr = ByteCountFormatter.string(fromByteCount: Int64(limitBytes), countStyle: .file)
+            message = String(
+                format: Localization.string(
+                    .diffSizeLimitMessage,
+                    default: "\"%@\" (%@) exceeds the text comparison limit (%@)."
+                ),
+                title, actualStr, limitStr
+            )
+        }
+        presentSimpleAlert(
+            title: Localization.string(.diffMenu, default: "Compare"),
+            message: message
+        )
+    }
+
     /// Load and compare two disk files side by side.
     private func presentCompare(leftURL: URL, rightURL: URL) {
         do {
+            try DiffGuard.validateFile(at: leftURL)
+            try DiffGuard.validateFile(at: rightURL)
             let left = try TextFileCodec.read(leftURL)
             let right = try TextFileCodec.read(rightURL)
             presentCompare(
@@ -858,6 +1015,8 @@ private var appearanceObservation: NSKeyValueObservation?
                 leftURL: leftURL, rightURL: rightURL,
                 leftEncoding: left.encoding, rightEncoding: right.encoding
             )
+        } catch let error as DiffValidationError {
+            presentDiffValidationError(error)
         } catch {
             NSApp.presentError(error)
         }
@@ -866,6 +1025,7 @@ private var appearanceObservation: NSKeyValueObservation?
     /// Compare a text buffer against a disk file.
     private func presentCompare(leftText: String, leftTitle: String, rightURL: URL) {
         do {
+            try DiffGuard.validateFile(at: rightURL)
             let right = try TextFileCodec.read(rightURL)
             presentCompare(
                 leftText: leftText, leftTitle: leftTitle,
@@ -873,6 +1033,8 @@ private var appearanceObservation: NSKeyValueObservation?
                 leftURL: nil, rightURL: rightURL,
                 leftEncoding: .utf8, rightEncoding: right.encoding
             )
+        } catch let error as DiffValidationError {
+            presentDiffValidationError(error)
         } catch {
             NSApp.presentError(error)
         }
@@ -889,6 +1051,17 @@ private var appearanceObservation: NSKeyValueObservation?
         leftEncoding: String.Encoding = .utf8,
         rightEncoding: String.Encoding = .utf8
     ) {
+        do {
+            try DiffGuard.validateText(leftText, title: leftTitle)
+            try DiffGuard.validateText(rightText, title: rightTitle)
+        } catch let error as DiffValidationError {
+            presentDiffValidationError(error)
+            return
+        } catch {
+            NSApp.presentError(error)
+            return
+        }
+
         let controller = DiffWindowController(
             left: leftText,
             right: rightText,
@@ -1254,6 +1427,92 @@ private var appearanceObservation: NSKeyValueObservation?
         }
     }
 
+    @objc func showCommandPalette(_ sender: Any?) {
+        let activeController = activeEditorController()
+        let symbols = activeController?.currentFunctionSymbols() ?? []
+        commandPalettePanel.show(functionSymbols: symbols) { [weak self] line, _ in
+            self?.activeEditorController()?.goToLine(line, column: nil)
+        }
+    }
+
+    @objc func showQuickOpen(_ sender: Any?) {
+        let activeController = activeEditorController()
+        let activeIdentity = activeController?.tabIdentity.normalized
+        var baseItems: [QuickOpenItem] = []
+
+        for controller in orderedWindows() {
+            let url = controller.sessionFileURL
+            let name = controller.compareDisplayName
+            let relPath = url?.path ?? name
+            let id = url.map { "open:\($0.path)" } ?? "open-id:\(ObjectIdentifier(controller).hashValue)"
+            baseItems.append(QuickOpenItem(
+                id: id,
+                displayName: name,
+                relativePath: relPath,
+                detailPath: relPath,
+                url: url,
+                source: .openDocument,
+                isDirty: controller.hasUnsavedChanges,
+                isActive: controller.tabIdentity.normalized == activeIdentity
+            ))
+        }
+
+        let panels = [workspacePanel, workspacePanel2, workspacePanel3, fileBrowserPanel]
+        let workspaceRoots = panels.flatMap(\.workspaceRootURLs)
+        for url in panels.flatMap(\.workspaceFileURLs) {
+            baseItems.append(QuickOpenItem(
+                id: "ws-tree:\(url.path)",
+                displayName: url.lastPathComponent,
+                relativePath: url.path,
+                detailPath: url.path,
+                url: url,
+                source: .workspace
+            ))
+        }
+
+        var recentURLs = NSDocumentController.shared.recentDocumentURLs
+        let backupPaths = UserDefaults.standard.stringArray(forKey: Self.recentFilesBackupKey) ?? []
+        for path in backupPaths {
+            let url = URL(fileURLWithPath: path)
+            if !recentURLs.contains(url) {
+                recentURLs.append(url)
+            }
+        }
+        for url in recentURLs {
+            baseItems.append(QuickOpenItem(
+                id: "recent:\(url.path)",
+                displayName: url.lastPathComponent,
+                relativePath: url.path,
+                detailPath: url.path,
+                url: url,
+                source: .recentFile
+            ))
+        }
+
+        quickOpenPanel.show(baseItems: baseItems, workspaceRoots: workspaceRoots) { [weak self] outcome in
+            guard let self else { return }
+            switch outcome {
+            case let .goToLineInActive(line, column):
+                self.activeEditorController()?.goToLine(line, column: column)
+            case let .openItem(item, line, column):
+                if let url = item.url {
+                    if let line {
+                        self.openFileAtLine(fileURL: url, line: line, column: column)
+                    } else {
+                        self.openFile(url)
+                    }
+                } else if let target = self.orderedWindows().first(where: {
+                    "open-id:\(ObjectIdentifier($0).hashValue)" == item.id
+                }) {
+                    self.activate(target)
+                    if let line {
+                        target.goToLine(line, column: column)
+                    }
+                }
+            }
+        }
+    }
+
     @objc func showDocumentList(_ sender: Any?) {
         windows.forEach { $0.refreshFileReadOnlyStatus() }
         documentListPanel.show(
@@ -1303,6 +1562,16 @@ private var appearanceObservation: NSKeyValueObservation?
         }
     }
 
+    static func canApplyDialogOrder(_ proposed: [EditorWindowController],
+                                    to current: @autoclosure () -> [EditorWindowController],
+                                    confirmUnpin: () -> Bool) -> Bool {
+        if proposed.contains(where: \.isPinnedToTab), !confirmUnpin() { return false }
+        // A modal confirmation may have allowed the open documents to change.
+        let live = current()
+        return proposed.count == live.count &&
+            Set(proposed.map(ObjectIdentifier.init)) == Set(live.map(ObjectIdentifier.init))
+    }
+
     private func handleWindowsDialogAction(_ action: WindowsDialogAction, items: [WindowsDialogItem]) {
         let controllers = items.compactMap { $0.representedObject as? EditorWindowController }
         switch action {
@@ -1318,6 +1587,22 @@ private var appearanceObservation: NSKeyValueObservation?
             } else {
                 closeDocumentControllers(controllers)
             }
+        case .sortTabs:
+            guard Self.canApplyDialogOrder(controllers, to: windows, confirmUnpin: {
+                let text = Localization.messageBox(tag: "UnPin2Sort",
+                    defaultTitle: Localization.string("window.unpinTitle", default: "Sort Tabs"),
+                    defaultMessage: Localization.string("window.unpinMessage", default: "Unpin all tabs before sorting?"))
+                let alert = NSAlert()
+                alert.messageText = text.title
+                alert.informativeText = text.message
+                alert.addButton(withTitle: Localization.string(.alertCancel, default: "Cancel"))
+                alert.addButton(withTitle: Localization.string("window.unpinSort", default: "Unpin and Sort"))
+                return alert.runModal() == .alertSecondButtonReturn
+            }) else { return }
+            controllers.forEach { $0.isPinnedToTab = false }
+            windows = controllers
+            windowSortMode = .none
+            rebuildTabState()
         case .copyFilename:
             let names = controllers.map(\.windowListSortName).joined(separator: "\n")
             NSPasteboard.general.clearContents()
@@ -1489,9 +1774,12 @@ private var appearanceObservation: NSKeyValueObservation?
     }
 
     private func launchNewInstanceWithActiveDocument(closeCurrentTab: Bool) {
-        guard let controller = activeEditorController(),
-              let fileURL = controller.sessionFileURL
-        else {
+        guard let controller = activeEditorController() else { return }
+        launchInstance(for: controller, closeCurrentTab: closeCurrentTab, drop: nil)
+    }
+
+    private func launchInstance(for controller: EditorWindowController, closeCurrentTab: Bool, drop: NSPoint?) {
+        guard let fileURL = controller.sessionFileURL, FileManager.default.isReadableFile(atPath: fileURL.path) else {
             NSSound.beep()
             return
         }
@@ -1509,7 +1797,14 @@ private var appearanceObservation: NSKeyValueObservation?
 
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.createsNewApplicationInstance = true
-        configuration.arguments = ["-nosession", fileURL.path]
+        var origin: NSPoint?
+        if let drop, let visible = NSScreen.screens.first(where: { $0.frame.contains(drop) })?.visibleFrame,
+           let size = editorWindowPresenter.window?.frame.size {
+            let frame = NSRect(x: drop.x - size.width / 2, y: drop.y - size.height + 18,
+                               width: size.width, height: size.height)
+            origin = InstancePlacement.constrained(frame, to: visible).origin
+        }
+        configuration.arguments = InstancePlacement.arguments(file: fileURL, origin: origin)
         let identity = controller.tabIdentity
         NSWorkspace.shared.openApplication(
             at: Bundle.main.bundleURL,
@@ -1528,7 +1823,8 @@ private var appearanceObservation: NSKeyValueObservation?
                     alert.runModal()
                     return
                 }
-                if closeCurrentTab {
+                if closeCurrentTab, controller.sessionFileURL == fileURL,
+                   !controller.hasUnsavedChanges, self.windows.contains(where: { $0 === controller }) {
                     self.closeTab(identity: identity)
                 }
             }
@@ -2273,6 +2569,11 @@ private var appearanceObservation: NSKeyValueObservation?
         }
         controller.onNewDocument = { [weak self] in
             DispatchQueue.main.async { self?.newDocument(nil) }
+        }
+        controller.onDropTabOutsideWindow = { [weak self] identity, point in
+            guard let self, let target = self.windows.first(where: { $0.tabIdentity == identity }),
+                  !target.isPinnedToTab else { return }
+            self.launchInstance(for: target, closeCurrentTab: true, drop: point)
         }
         controller.onReorderTab = { [weak self] identity, targetIndex in
             guard let self else { return }
@@ -3403,6 +3704,7 @@ private var appearanceObservation: NSKeyValueObservation?
     }
 
     private func saveSession() {
+        guard hasCompletedSessionBootstrap else { return }
         guard CommandLineArgs.shouldPersistSession(CommandLine.arguments) else { return }
         // During termination, document windows close one by one (each firing
         // its onClose → saveSession). The terminal snapshot is already taken in

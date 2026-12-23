@@ -1,11 +1,20 @@
 import Foundation
 
 struct CommandLineArgs {
+    struct FileTarget: Equatable {
+        let url: URL
+        let line: Int?
+        let column: Int?
+    }
+
     static let smokeSessionIsolationArgument = "--smoke-no-session-persistence"
 
-    let fileURLs: [URL]
+    let fileTargets: [FileTarget]
+    var fileURLs: [URL] { fileTargets.map(\.url) }
+    let folderURLs: [URL]
     /// File paths passed on the command line that do not exist yet.
     let newFileURLs: [URL]
+    let readStdin: Bool
     let noSession: Bool
     let noPlugin: Bool
     let alwaysOnTop: Bool
@@ -23,13 +32,54 @@ struct CommandLineArgs {
     /// When true, print usage and exit without launching the app
     let printHelpAndExit: Bool
 
+    private static let helpFlags: Set<String> = ["-help", "--help", "-h", "--h"]
+    private static let nonPersistingSessionFlags: Set<String> = [
+        smokeSessionIsolationArgument,
+        "-help", "--help", "-h", "--h",
+        "-nosession", "--nosession"
+    ]
+
+    var hasLaunchTargets: Bool {
+        !fileTargets.isEmpty || !newFileURLs.isEmpty || !folderURLs.isEmpty || readStdin
+    }
+
+    static func requestsHelpOnly(_ args: some Collection<String>) -> Bool {
+        args.contains { helpFlags.contains($0) }
+    }
+
     static func shouldPersistSession(_ args: some Collection<String>) -> Bool {
-        !args.contains(smokeSessionIsolationArgument)
+        !args.contains { nonPersistingSessionFlags.contains($0) }
+    }
+
+    static func splitPathLineColumn(_ raw: String) -> (path: String, line: Int, column: Int?)? {
+        let parts = raw.split(separator: ":", omittingEmptySubsequences: false)
+        if parts.count >= 3 {
+            let colPart = parts[parts.count - 1]
+            let linePart = parts[parts.count - 2]
+            if let col = Int(colPart), col > 0, let line = Int(linePart), line > 0 {
+                let prefix = parts.dropLast(2).joined(separator: ":")
+                if !prefix.isEmpty {
+                    return (prefix, line, col)
+                }
+            }
+        }
+        if parts.count >= 2 {
+            let linePart = parts[parts.count - 1]
+            if let line = Int(linePart), line > 0 {
+                let prefix = parts.dropLast(1).joined(separator: ":")
+                if !prefix.isEmpty {
+                    return (prefix, line, nil)
+                }
+            }
+        }
+        return nil
     }
 
     static func parse(_ args: any Collection<String>) -> CommandLineArgs {
-        var fileURLs: [URL] = []
+        var fileTargets: [FileTarget] = []
+        var folderURLs: [URL] = []
         var newFileURLs: [URL] = []
+        var readStdin = false
         var noSession = false
         var noPlugin = false
         var alwaysOnTop = false
@@ -48,6 +98,8 @@ struct CommandLineArgs {
         var iterator = args.makeIterator()
         while let arg = iterator.next() {
             switch arg {
+            case "-", "--stdin":
+                readStdin = true
             case "-nosession", "--nosession":
                 noSession = true
             case "-noPlugin", "--noPlugin":
@@ -106,25 +158,35 @@ struct CommandLineArgs {
                 languageName = iterator.next()  // treat UDL name as language name
             default:
                 if !arg.hasPrefix("-") {
-                    let url = URL(fileURLWithPath: arg).resolvingSymlinksInPath()
+                    let directURL = URL(fileURLWithPath: arg).resolvingSymlinksInPath()
                     var isDir: ObjCBool = false
-                    if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) {
-                        if !isDir.boolValue {
-                            fileURLs.append(url)
-                        } else if openFoldersAsWorkspace {
-                            // folder handled at launch time via openFoldersAsWorkspace flag
-                            fileURLs.append(url)
+                    if FileManager.default.fileExists(atPath: directURL.path, isDirectory: &isDir) {
+                        if isDir.boolValue {
+                            folderURLs.append(directURL)
+                        } else {
+                            fileTargets.append(FileTarget(url: directURL, line: nil, column: nil))
+                        }
+                    } else if let split = splitPathLineColumn(arg) {
+                        let baseURL = URL(fileURLWithPath: split.path).resolvingSymlinksInPath()
+                        var baseIsDir: ObjCBool = false
+                        if FileManager.default.fileExists(atPath: baseURL.path, isDirectory: &baseIsDir),
+                           !baseIsDir.boolValue {
+                            fileTargets.append(FileTarget(url: baseURL, line: split.line, column: split.column))
+                        } else {
+                            newFileURLs.append(directURL)
                         }
                     } else {
-                        newFileURLs.append(url)
+                        newFileURLs.append(directURL)
                     }
                 }
             }
         }
 
         return CommandLineArgs(
-            fileURLs: fileURLs,
+            fileTargets: fileTargets,
+            folderURLs: folderURLs,
             newFileURLs: newFileURLs,
+            readStdin: readStdin,
             noSession: noSession,
             noPlugin: noPlugin,
             alwaysOnTop: alwaysOnTop,

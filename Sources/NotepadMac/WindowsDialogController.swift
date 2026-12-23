@@ -25,6 +25,7 @@ enum WindowsDialogAction {
     case close
     case copyFilename
     case copyPath
+    case sortTabs
 }
 
 @MainActor
@@ -48,6 +49,7 @@ final class WindowsDialogController: NSObject, NSTableViewDataSource, NSTableVie
     private let saveButton = NSButton(title: "", target: nil, action: nil)
     private let closeButton = NSButton(title: "", target: nil, action: nil)
     private let copyNameButton = NSButton(title: "", target: nil, action: nil)
+    private let sortButton = NSButton(title: "", target: nil, action: nil)
     private let copyPathButton = NSButton(title: "", target: nil, action: nil)
 
     private var items: [WindowsDialogItem] = []
@@ -62,7 +64,7 @@ final class WindowsDialogController: NSObject, NSTableViewDataSource, NSTableVie
         panel.isReleasedWhenClosed = false
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = true
-        panel.minSize = NSSize(width: 500, height: 260)
+        panel.minSize = NSSize(width: 650, height: 260)
         configureContent()
         refreshLocalizedStrings()
         NotificationCenter.default.addObserver(
@@ -77,7 +79,7 @@ final class WindowsDialogController: NSObject, NSTableViewDataSource, NSTableVie
         NotificationCenter.default.removeObserver(self)
     }
 
-    func show(
+    func configure(
         items: [WindowsDialogItem],
         onAction: @escaping (WindowsDialogAction, [WindowsDialogItem]) -> Void
     ) {
@@ -89,6 +91,10 @@ final class WindowsDialogController: NSObject, NSTableViewDataSource, NSTableVie
             tableView.scrollRowToVisible(activeIndex)
         }
         refreshLocalizedStrings()
+    }
+
+    func show(items: [WindowsDialogItem], onAction: @escaping (WindowsDialogAction, [WindowsDialogItem]) -> Void) {
+        configure(items: items, onAction: onAction)
         if panel.isVisible {
             panel.makeKeyAndOrderFront(nil)
         } else {
@@ -139,6 +145,10 @@ final class WindowsDialogController: NSObject, NSTableViewDataSource, NSTableVie
     }
 
     // MARK: - Actions
+
+    @objc private func sortTabsClicked(_ sender: Any?) {
+        onAction?(.sortTabs, sortedItems)
+    }
 
     @objc private func activateClicked(_ sender: Any?) {
         let selected = selectedItems()
@@ -191,6 +201,7 @@ final class WindowsDialogController: NSObject, NSTableViewDataSource, NSTableVie
 
     private func updateButtonStates() {
         let count = tableView.selectedRowIndexes.count
+        sortButton.isEnabled = sortedItems.count > 1 && !sortDescriptors.isEmpty
         activateButton.isEnabled = count == 1
         saveButton.isEnabled = count > 0
         closeButton.isEnabled = count > 0
@@ -227,6 +238,7 @@ final class WindowsDialogController: NSObject, NSTableViewDataSource, NSTableVie
     }
 
     private func refreshLocalizedStrings() {
+        sortButton.title = Localization.string("window.sortTabs", default: "Sort Tabs")
         panel.title = Localization.string(.windowWindowsDialog, default: "Windows")
         activateButton.title = Localization.string(.windowWindowsActivate, default: "Activate")
         saveButton.title = Localization.string(.windowWindowsSave, default: "Save")
@@ -334,7 +346,11 @@ final class WindowsDialogController: NSObject, NSTableViewDataSource, NSTableVie
         copyPathButton.action = #selector(copyPathClicked(_:))
         copyPathButton.isEnabled = false
 
-        for btn in [activateButton, saveButton, closeButton, copyNameButton, copyPathButton] {
+        sortButton.translatesAutoresizingMaskIntoConstraints = false
+        sortButton.bezelStyle = .rounded
+        sortButton.target = self
+        sortButton.action = #selector(sortTabsClicked(_:))
+        for btn in [activateButton, saveButton, closeButton, copyNameButton, copyPathButton, sortButton] {
             root.addSubview(btn)
         }
 
@@ -363,6 +379,10 @@ final class WindowsDialogController: NSObject, NSTableViewDataSource, NSTableVie
             copyPathButton.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -12),
             copyPathButton.leadingAnchor.constraint(equalTo: copyNameButton.trailingAnchor, constant: 8),
             copyPathButton.widthAnchor.constraint(equalToConstant: 90),
+
+            sortButton.bottomAnchor.constraint(equalTo: activateButton.bottomAnchor),
+            sortButton.leadingAnchor.constraint(equalTo: copyPathButton.trailingAnchor, constant: 8),
+            sortButton.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -12),
         ])
     }
 }

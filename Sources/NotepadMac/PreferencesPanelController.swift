@@ -2,7 +2,7 @@ import AppKit
 import NotepadMacCore
 
 @MainActor
-final class PreferencesPanelController: NSWindowController, NSTableViewDelegate, NSTableViewDataSource {
+final class PreferencesPanelController: NSWindowController, NSWindowDelegate, NSTableViewDelegate, NSTableViewDataSource {
     private let preferencesStore: PreferencesStore
     private let localizationOptions: [AppLocalizationOption]
     private let onChange: (AppPreferences) -> Void
@@ -324,6 +324,7 @@ final class PreferencesPanelController: NSWindowController, NSTableViewDelegate,
         panel.minSize = NSSize(width: 760, height: 500)
 
         super.init(window: panel)
+        panel.delegate = self
         configureContent()
         refreshLocalizedStrings()
         loadPreferences()
@@ -977,6 +978,13 @@ final class PreferencesPanelController: NSWindowController, NSTableViewDelegate,
             case .misc: Localization.string("pref.section.misc", default: "MISC.")
             }
         }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        // A title-bar close can precede the field's normal end-editing action.
+        guard let field = (window?.firstResponder as? NSTextView)?.delegate as? NSTextField,
+              field.target === self, field.action == #selector(controlChanged(_:)) else { return }
+        if window?.makeFirstResponder(nil) == true { savePreferences(sender: field) }
     }
 
     @objc private func closePreferences(_ sender: Any?) {

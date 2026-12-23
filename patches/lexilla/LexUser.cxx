@@ -40,6 +40,7 @@ static inline char* _itoa(int val, char* buf, int base) {
 #include "SciLexer.h"
 #include "LexerModule.h"
 #include "PropSetSimple.h"
+#include "CharacterSet.h"
 
 using namespace Lexilla;
 
@@ -244,7 +245,7 @@ static inline bool isWhiteSpace2(unsigned char ch, int & nlCount, unsigned char 
 static bool isInListForward2(vvstring * fwEndVectors[], int totalVectors, StyleContext & sc, bool ignoreCase, int forward)
 {
     // forward check for multi-part keywords and numbers
-    // this is differnt from 'isInListForward' function because
+    // this is different from 'isInListForward' function because
     // search for keyword is not performed at sc.currentPos but rather
     // at some position forward of sc.currentPos
 
@@ -272,8 +273,8 @@ static bool isInListForward2(vvstring * fwEndVectors[], int totalVectors, StyleC
                     index = 0;
                     for (; ; ++iter3)
                     {
-                        a = ignoreCase?toupper(*iter3):*iter3;
-                        b = ignoreCase?toupper(sc.GetRelative(forward + index++)):sc.GetRelative(forward + index++);
+                        a = ignoreCase?MakeUpperCase(*iter3):*iter3;
+                        b = ignoreCase?MakeUpperCase(sc.GetRelative(forward + index++)):sc.GetRelative(forward + index++);
                         if (a != b)
                             break;
                         if (iter3 != iter2->end())
@@ -309,8 +310,8 @@ static bool isInListForward3(vector<string> * tokens, StyleContext & sc, bool ig
         isFound = true;
         for (iter2 = iter1->begin(); iter2 != iter1->end(); ++iter2)
         {
-            a = static_cast<unsigned char>(ignoreCase?toupper(*iter2):*iter2);
-            b = static_cast<unsigned char>(ignoreCase?toupper(sc.GetRelative(offset + indexb++)):sc.GetRelative(offset + indexb++));
+            a = static_cast<unsigned char>(ignoreCase?MakeUpperCase(*iter2):*iter2);
+            b = static_cast<unsigned char>(ignoreCase?MakeUpperCase(sc.GetRelative(offset + indexb++)):sc.GetRelative(offset + indexb++));
             if (a != b)
             {
                 isFound = false;
@@ -329,7 +330,7 @@ static bool isInListForward3(vector<string> * tokens, StyleContext & sc, bool ig
 
 static inline bool IsADigit(char ch)
 {
-    return isascii(ch) && isdigit(ch);
+    return IsASCII(ch) && IsADigit(ch);
 }
 
 static bool IsNumber(StyleContext & sc, vector<string> * numberTokens[], vvstring * fwEndVectors[],
@@ -547,7 +548,7 @@ static bool IsNumber(StyleContext & sc, vector<string> * numberTokens[], vvstrin
         }
 
         if (previousWasRange == true)   // prefix in the middle is an error case, so any number is treated as if it had a prefix
-        {                               // the only acceptable position for prefix is immediatelly after range char, e.g. 0x10--0x15
+        {                               // the only acceptable position for prefix is immediately after range char, e.g. 0x10--0x15
             if (isInListForward3(prefixTokens2, sc, ignoreCase, offset, skipForward))
             {
                 offset += skipForward;
@@ -594,7 +595,7 @@ static bool IsNumber(StyleContext & sc, vector<string> * numberTokens[], vvstrin
 
         if (hasExp == false)
         {
-            if (toupper(sc.GetRelative(offset)) == 'E') // treat E as scientific notation only if it does not match extra chars!!
+            if (MakeUpperCase(sc.GetRelative(offset)) == 'E') // treat E as scientific notation only if it does not match extra chars!!
             {
                 unsigned char chPrev = sc.GetRelative(offset - 1);
                 unsigned char chNext = sc.GetRelative(offset + 1);
@@ -861,7 +862,7 @@ static inline void ReColoringCheck(Sci_PositionU & startPos, int & nestedLevel, 
     // nesting group is something like:
     // "first delimiter 'nested delimiter 1 /*nested delimiter 2*/ delimiter 1 again' first delimiter again"
     // if user is editing somewhere inside this group, than 'lastNestedGroup' provides info about nesting
-    // this is much more convinient that trying to obtain the same info from 'nestedVector'
+    // this is much more convenient that trying to obtain the same info from 'nestedVector'
     vector<nestedInfo>::iterator last;
     while (iter != nestedVector.end())
     {
@@ -960,7 +961,7 @@ static bool isInListBackward(WordList & list, StyleContext & sc, bool specialMod
     // with all keywords within 'WordList' object
 
     // 'isInListBackward' can search for multi-part keywords too. Such keywords have variable length,
-    // in case 'isInListBackward' finds such keywords it will set 'moveForward' parameter so algorythm could adjust position
+    // in case 'isInListBackward' finds such keywords it will set 'moveForward' parameter so algorithm could adjust position
 
     if (!list.Length())
         return false;
@@ -982,10 +983,10 @@ static bool isInListBackward(WordList & list, StyleContext & sc, bool specialMod
 
     if (ignoreCase)
     {
-        i = list.StartAt(tolower(firstChar));
+        i = list.StartAt(MakeLowerCase(firstChar));
         if (i == -1)
         {
-            i = list.StartAt(toupper(firstChar));
+            i = list.StartAt(MakeUpperCase(firstChar));
             if (i == -1)
                 return false;
 
@@ -995,7 +996,7 @@ static bool isInListBackward(WordList & list, StyleContext & sc, bool specialMod
 
     while (i >= 0)
     {
-        while (static_cast<unsigned char>(ignoreCase?toupper(list.WordAt(i)[0]):list.WordAt(i)[0]) == (ignoreCase?toupper(firstChar):firstChar))
+        while (static_cast<unsigned char>(ignoreCase?MakeUpperCase(list.WordAt(i)[0]):list.WordAt(i)[0]) == (ignoreCase?MakeUpperCase(firstChar):firstChar))
         {
             a = 0;
             b = 0;
@@ -1007,7 +1008,7 @@ static bool isInListBackward(WordList & list, StyleContext & sc, bool specialMod
 
             do
             {
-                a = static_cast<unsigned char>(ignoreCase?toupper(list.WordAt(i)[indexa++]):list.WordAt(i)[indexa++]);
+                a = static_cast<unsigned char>(ignoreCase?MakeUpperCase(list.WordAt(i)[indexa++]):list.WordAt(i)[indexa++]);
                 if (a == '\v' || a == '\b')
                 {
                     wsChar = a;
@@ -1021,12 +1022,12 @@ static bool isInListBackward(WordList & list, StyleContext & sc, bool specialMod
                         }
                         while((sc.currentPos + offset + indexb) <= docLength && isWhiteSpace2(b, nlCountTemp, wsChar, bNext));
 
-                        a = static_cast<unsigned char>(ignoreCase?toupper(list.WordAt(i)[indexa++]):list.WordAt(i)[indexa++]);
+                        a = static_cast<unsigned char>(ignoreCase?MakeUpperCase(list.WordAt(i)[indexa++]):list.WordAt(i)[indexa++]);
                     }
-                    b = ignoreCase?toupper(b):b;
+                    b = ignoreCase?MakeUpperCase(b):b;
                 }
                 else
-                    b = ignoreCase?toupper(sc.GetRelative(offset + indexb++)):sc.GetRelative(offset + indexb++);
+                    b = ignoreCase?MakeUpperCase(sc.GetRelative(offset + indexb++)):sc.GetRelative(offset + indexb++);
             }
             while (a && (a == b));
 
@@ -1106,7 +1107,7 @@ static bool isInListBackward(WordList & list, StyleContext & sc, bool specialMod
         // run one more time for capital letter version
         if (doUpperLoop)
         {
-            i = list.StartAt(toupper(firstChar));
+            i = list.StartAt(MakeUpperCase(firstChar));
             doUpperLoop = false;
         }
         else
@@ -1168,7 +1169,7 @@ static bool isInListNested(int nestedKey, vector<forwardStruct> & forwards, Styl
                            bool visibleChars, vector<string> * numberTokens[], vvstring ** numberDelims, int decSeparator)
 {
     // check if some other delimiter is nested within current delimiter
-    // all delimiters are freely checked but line comments must be synched with property 'pureLC'
+    // all delimiters are freely checked but line comments must be synced with property 'pureLC'
 
     int backup = openIndex;
     vector<forwardStruct>::iterator iter = forwards.begin();
@@ -1913,7 +1914,7 @@ static void ColouriseUserDoc(Sci_PositionU startPos, Sci_Position length, int in
                         {
                             if (ignoreCase)
                             {
-                                if (toupper((*iter)[i]) != toupper(styler.SafeGetCharAt(sc.currentPos - length + i - offset, 0)))
+                                if (MakeUpperCase((*iter)[i]) != MakeUpperCase(styler.SafeGetCharAt(sc.currentPos - length + i - offset, 0)))
                                 {
                                     lineContinuation = false;
                                     break;

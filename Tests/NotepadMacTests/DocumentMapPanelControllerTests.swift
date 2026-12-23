@@ -20,3 +20,20 @@ import Testing
         DocumentMapEntry(line: 3, utf16Location: 14, preview: "")
     ])
 }
+
+@MainActor
+@Test func documentMapSampledEntriesPreserveEndpointsAndNearestHighlightLookup() {
+    let sampled = DocumentMapEntry.sampledEntries(lineCount: 100_000, maxEntries: 500) { zeroBased in
+        "Line \(zeroBased + 1)"
+    }
+
+    #expect(sampled.count == 500)
+    #expect(sampled.first?.line == 1)
+    #expect(sampled.first?.utf16Location == -1)
+    #expect(sampled.first?.preview == "Line 1")
+    #expect(sampled.last?.line == 100_000)
+    #expect(sampled.last?.preview == "Line 100000")
+
+    let midIdx = DocumentMapPanelController.nearestEntryIndex(in: sampled, forLine: 50_000)
+    #expect(sampled[midIdx].line >= 49_700 && sampled[midIdx].line <= 50_300)
+}

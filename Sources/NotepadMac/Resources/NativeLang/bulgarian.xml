@@ -973,6 +973,7 @@ $STR_REPLACE$
 					<Item id="6236" name="Превъртане след последният ред"/>
 					<Item id="6234" name="Без разширени функции за превъртане"/>
 					<Item id="6266" name="Без влачене и пускане на избран текст"/>
+					<Item id="6280" name="Включване &quot;На повече редове&quot; по подразбиране за всеки документ"/>
 				</Scintillas>
 				<!-- Редактиране 2 -->
 				<Scintillas2 title="Редактиране 2">
@@ -2130,6 +2131,7 @@ C, C++, Java, C#, Objective-C, PHP, JavaScript, JSP, CSS, Perl, Rust, PowerShell
 			<ShortcutsXmlTampered title="Предупреждение за сигурност" message="Изглежда, че файлът shortcuts.xml е бил променян ръчно.
 
 От съображения за сигурност, прегледайте отворения shortcuts.xml. Ако съдържанието на файла е наред, използвайте &quot;Валидиране на shortcuts.xml&quot; от менюто &quot;Стартиране&quot;, за да го потвърдите."/>
+			<UnPin2Sort title="Въпрос за сортирането на разделите" message="Закачените файлове не могат да бъдат сортирани. Първо - откачване на всички закачени файлове?"/>
 		</MessageBox>
 	</Native-Langue>
 </NotepadPlus>

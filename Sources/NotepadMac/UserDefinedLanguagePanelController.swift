@@ -256,7 +256,7 @@ final class UserDefinedLanguagePanelController: NSWindowController, NSTableViewD
         statusField.setAccessibilityLabel(Localization.string(.udlStatusAccessibilityLabel, default: "User-defined language status"))
     }
 
-    private func reload(selecting languageName: String? = nil) {
+    func reload(selecting languageName: String? = nil) {
         languages = store.load().sorted {
             $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
         }

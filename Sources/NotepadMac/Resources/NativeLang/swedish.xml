@@ -1042,6 +1042,7 @@ Translation note:
 					<Item id="6653" name="Markerad bakgrund"/>
 					<Item id="6654" name="Kontur"/>
 					<Item id="6655" name="Bredd:"/>
+					<Item id="6280" name="Aktivera radbrytning som standard för varje dokument"/>
 				</Scintillas>
 
 				<Scintillas2 title="Redigering 2">
@@ -1647,6 +1648,7 @@ Integriteten för shortcuts.xml kommer att kontrolleras av säkerhetsskäl. Var 
 			<ShortcutsXmlTampered title="Säkerhetsvarning" message="Filen shortcuts.xml verkar ha ändrats manuellt.
 
 Var god granska den öppnade filen shortcuts.xml av säkerhetsskäl. Använd &quot;Validera shortcuts.xml&quot; från menyn &quot;Kör&quot; för att bekräfta att filinnehållet är OK."/>
+		<UnPin2Sort title="Fråga om fliksortering" message="Kan inte sortera fästa filer. Vill du frigöra alla fästa filer först?"/>
 		</MessageBox>
 		<ClipboardHistory>
 			<PanelTitle name="Urklippshistorik"/>

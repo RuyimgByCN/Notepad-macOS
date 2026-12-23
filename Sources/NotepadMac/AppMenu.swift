@@ -139,6 +139,13 @@ enum AppMenu {
         fileMenu.addItem(withTitle: Localization.string(.fileNew, default: "New"), action: #selector(AppDelegate.newDocument(_:)), keyEquivalent: "n").target = delegate
         fileMenu.addItem(withTitle: Localization.string(.fileNewAndPaste, default: "New and Paste"), action: #selector(AppDelegate.newDocumentAndPaste(_:)), keyEquivalent: "").target = delegate
         fileMenu.addItem(withTitle: Localization.string(.fileOpen, default: "Open..."), action: #selector(AppDelegate.openDocument(_:)), keyEquivalent: "o").target = delegate
+        let quickOpenItem = fileMenu.addItem(
+            withTitle: Localization.string(.fileQuickOpen, default: "Quick Open..."),
+            action: #selector(AppDelegate.showQuickOpen(_:)),
+            keyEquivalent: "o"
+        )
+        quickOpenItem.keyEquivalentModifierMask = [.command, .shift]
+        quickOpenItem.target = delegate
         let recentItem = NSMenuItem(
             title: Localization.string(.fileOpenRecent, default: "Open Recent"),
             action: nil,
@@ -833,6 +840,22 @@ enum AppMenu {
             action: #selector(AppDelegate.compareTwoOpenDocuments(_:)),
             keyEquivalent: ""
         ).target = delegate
+        compareMenu.addItem(NSMenuItem.separator())
+        compareMenu.addItem(
+            withTitle: Localization.string(.diffCompareActiveWithDisk, default: "Compare Active Document with Saved on Disk"),
+            action: #selector(AppDelegate.compareActiveWithDisk(_:)),
+            keyEquivalent: ""
+        ).target = delegate
+        compareMenu.addItem(
+            withTitle: Localization.string(.diffCompareActiveWithClipboard, default: "Compare Active Document with Clipboard"),
+            action: #selector(AppDelegate.compareActiveWithClipboard(_:)),
+            keyEquivalent: ""
+        ).target = delegate
+        compareMenu.addItem(
+            withTitle: Localization.string(.diffCompareSelectionWithClipboard, default: "Compare Selection with Clipboard"),
+            action: #selector(AppDelegate.compareSelectionWithClipboard(_:)),
+            keyEquivalent: ""
+        ).target = delegate
 
         let toolsMenuItem = NSMenuItem()
         mainMenu.addItem(toolsMenuItem)
@@ -954,6 +977,15 @@ enum AppMenu {
         mainMenu.addItem(viewMenuItem)
         let viewMenu = NSMenu(title: Localization.string(.viewMenu, default: "View"))
         viewMenuItem.submenu = viewMenu
+
+        let commandPaletteItem = viewMenu.addItem(
+            withTitle: Localization.string(.viewCommandPalette, default: "Command Palette..."),
+            action: #selector(AppDelegate.showCommandPalette(_:)),
+            keyEquivalent: "p"
+        )
+        commandPaletteItem.keyEquivalentModifierMask = [.command, .shift]
+        commandPaletteItem.target = delegate
+        viewMenu.addItem(NSMenuItem.separator())
 
         // --- Presentation modes (top, matching upstream order) ---
         viewMenu.addItem(withTitle: Localization.string(.viewAlwaysOnTop, default: "Always on Top"), action: #selector(EditorWindowController.toggleAlwaysOnTop(_:)), keyEquivalent: "")
@@ -1461,9 +1493,9 @@ enum AppMenu {
         NSApp.helpMenu = helpMenu
 
         refreshWindowMenu(
-            windows: [],
-            activeIdentity: nil,
-            sortMode: .none
+            windows: delegate.orderedWindows(),
+            activeIdentity: delegate.activeEditorController()?.tabIdentity,
+            sortMode: delegate.windowSortMode
         )
         applyUpstreamTopLevelMenuOrder(
             mainMenu: mainMenu,

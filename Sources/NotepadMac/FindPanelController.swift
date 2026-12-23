@@ -668,7 +668,8 @@ final class FindPanelController: NSWindowController, NSWindowDelegate, NSTabView
             FindInFilesSearch.searchInDirectory(
                 dirURL, query: query, filters: filters, matchCase: matchCase,
                 wholeWord: wholeWord, searchMode: searchMode,
-                perLineResult: perLine, dotMatchesLineSeparators: dotMatchesNewline
+                perLineResult: perLine, dotMatchesLineSeparators: dotMatchesNewline,
+                directoryOptions: .init()
             )
         }
     }

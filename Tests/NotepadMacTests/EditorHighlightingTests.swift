@@ -544,3 +544,31 @@ private func postSCIUpdateUI(on controller: EditorWindowController) {
 
     #expect(surface.text == "a  X\nb    X")
 }
+
+@MainActor
+@Test func upstreamDigitSeparatorsAndRSubstylesSurviveLexerChanges() throws {
+    _ = NSApplication.shared
+    let catalog = try LanguageCatalog.load(from: upstreamLanguageModelURL())
+    let editor = EditorWindowController(languageCatalog: catalog, styleCatalog: try StyleCatalog.load(from: upstreamStyleModelURL()))
+    defer { editor.editorSurface.teardown() }
+    let surface = try #require(editor.editorSurface as? ScintillaEditorSurface)
+    let bridge = ScintillaDynamicBridge(target: surface.scintillaView)
+    func style(_ byte: Int) -> Int? {
+        bridge.getGeneralProperty(ScintillaMessage.getStyleIndexAt, parameter: byte)
+    }
+    for language in ["cs", "java", "actionscript", "swift", "go", "javascript", "javascript.js", "typescript"] {
+        editor.editorSurface.text = "1_234_567\n"
+        editor.setLanguage(named: language)
+        #expect((0..<9).allSatisfy { style($0) == 4 }, "numeric token in \(language)")
+    }
+    for _ in 0..<2 {
+        editor.editorSurface.text = "..deparseOpts x\n"
+        editor.setLanguage(named: "r")
+        #expect(style(0) == 128)
+        #expect(style(14) == 9)
+        #expect(bridge.getGeneralProperty(ScintillaMessage.styleGetFore, parameter: 128) == 0x0060BF)
+        editor.editorSurface.text = "1'234\n"
+        editor.setLanguage(named: "cpp")
+        #expect(style(1) == 4)
+    }
+}

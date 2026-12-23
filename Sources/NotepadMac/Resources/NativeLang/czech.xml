@@ -1080,6 +1080,7 @@
 					<Item id="6653" name="Zvýrazněné pozadí"/>
 					<Item id="6654" name="Orámování"/>
 					<Item id="6655" name="tloušťka:"/>
+					<Item id="6280" name="Povolit zalamování textu pro každý dokument (výchozí nastavení)"/>
 				</Scintillas>
 				<Scintillas2 title="Editace 2">
 					<Item id="6247" name="EOL - konce řádků (CRLF)"/><!-- Don't translate "(CRLF)" -->
@@ -1640,6 +1641,7 @@ Z bezpečnostních důvodů musí být nejprve ověřena integrita souboru short
 			<ShortcutsXmlTampered title="Bezpečnostní upozornění" message="Soubor shortcuts.xml byl pravděpodobně manuálně upraven nebo poškozen.
 
 Z bezpečnostních důvodů musí být nejprve ověřena jeho integrita. Pokud chcete spustit vlastní příkaz(y), nejprve zkontrolujte otevřený soubor shortcuts.xml. Jestliže bude jeho obsah v pořádku, použijte příkaz &quot;Ověřit soubor shortcuts.xml&quot; v menu 'Spustit'."/>
+			<UnPin2Sort title="Dotaz ohledně řazení karet" message="Připnuté soubory nelze seřadit. Chcete nejprve odepnout všechny připnuté soubory?"/>
 		</MessageBox>
 		
 		<ClipboardHistory>

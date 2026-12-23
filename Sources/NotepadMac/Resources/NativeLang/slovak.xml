@@ -1041,6 +1041,7 @@
 					<Item id="6653" name="Zvýraznenie pozadia"/>
 					<Item id="6654" name="Orámovanie"/>
 					<Item id="6655" name="Hrúbka:"/>
+					<Item id="6280" name="Povoliť zalamovanie riadkov predvolene pre každý dokument"/>
 				</Scintillas>
 
 				<Scintillas2 title="Úprava 2">
@@ -1641,6 +1642,7 @@ Z bezpečnostných dôvodov sa skontroluje integrita súboru shortcuts.xml. Ak c
 			<ShortcutsXmlTampered title="Bezpečnostné upozornenie" message="Zdá sa, že súbor shortcuts.xml bol upravený ručne.
 
 Z bezpečnostných dôvodov skontrolujte otvorený súbor shortcuts.xml. Ak je obsah súboru v poriadku, potvrďte to pomocou položky &quot;Overiť súbor shortcuts.xml&quot; v ponuke &quot;Spustiť&quot;."/>
+			<UnPin2Sort title="Otázka na zoradenie kariet" message="Pripnuté súbory nie je možné zoradiť. Najprv odopnúť všetky pripnuté súbory?"/>
 		</MessageBox>
 		<ClipboardHistory>
 			<PanelTitle name="História schránky"/>

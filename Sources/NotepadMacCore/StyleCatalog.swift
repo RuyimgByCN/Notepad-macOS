@@ -38,6 +38,11 @@ public struct LexerStyle: Codable, Equatable, Identifiable, Sendable {
     public let fontName: String?
     public let fontSize: Int?
     public let fontStyle: Int
+
+    // Imported themes may specify sizes outside the configurator's 6...48 range.
+    public static func validFontSize(_ value: Int?) -> Int? {
+        value.flatMap { (1...99).contains($0) ? $0 : nil }
+    }
     public let keywordClass: String?
 
     public var id: Int { styleID }
@@ -59,7 +64,7 @@ public struct LexerStyle: Codable, Equatable, Identifiable, Sendable {
         self.foreground = foreground
         self.background = background
         self.fontName = fontName?.nilIfEmpty
-        self.fontSize = fontSize
+        self.fontSize = Self.validFontSize(fontSize)
         self.fontStyle = fontStyle
         self.keywordClass = keywordClass?.nilIfEmpty
     }
@@ -72,7 +77,7 @@ public struct LexerStyle: Codable, Equatable, Identifiable, Sendable {
             foreground: override.foreground ?? foreground,
             background: override.background ?? background,
             fontName: override.fontName ?? fontName,
-            fontSize: override.fontSize ?? fontSize,
+            fontSize: Self.validFontSize(override.fontSize) ?? fontSize,
             fontStyle: override.fontStyle ?? fontStyle,
             keywordClass: keywordClass
         )

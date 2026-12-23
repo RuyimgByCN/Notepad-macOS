@@ -57,8 +57,9 @@ public enum UserDefinedLanguageIO {
         }
 
         let darkModeAttribute = language.isDarkModeTheme ? " darkModeTheme=\"yes\"" : ""
+        let version = language.additionalKeywordLists["Delimiters"] == nil ? "" : " udlVersion=\"2.1\""
         var lines = [
-            "<UserLang name=\"\(name)\" ext=\"\(extensions)\"\(darkModeAttribute)>",
+            "<UserLang name=\"\(name)\" ext=\"\(extensions)\"\(darkModeAttribute)\(version)>",
             "    <KeywordLists>"
         ]
         lines.append(contentsOf: keywordLines)
@@ -132,6 +133,18 @@ private final class UserDefinedLanguageXMLParser: NSObject, XMLParserDelegate {
     private(set) var language: RawLanguage?
 
     private var activeLanguageName: String?
+    private var legacyDelimiters = false
+
+    private func normalizeDelimiters(_ text: String) -> String {
+        // Pre-2.0 stores three opening and three closing characters, with 0 for absent slots.
+        guard legacyDelimiters, text.count <= 6, !text.contains(" ") else { return text }
+        let chars = Array(text) + Array(repeating: Character("0"), count: 6 - text.count)
+        var slots = (0..<24).map { String(format: "%02d", $0) }
+        for (index, slot) in [0, 3, 6, 2, 5, 8].enumerated() where chars[index] != "0" {
+            slots[slot].append(chars[index])
+        }
+        return slots.joined(separator: " ")
+    }
     private var activeExtensions: [String] = []
     private var activeKeywords: [String] = []
     private var activeWordStyles: [UserDefinedLanguageWordStyle] = []
@@ -155,6 +168,7 @@ private final class UserDefinedLanguageXMLParser: NSObject, XMLParserDelegate {
 
         if activeLanguageDepth == nil, language == nil, elementName.isUserDefinedLanguageElement {
             activeLanguageName = attributeDict["name"]
+            legacyDelimiters = (attributeDict["udlVersion"] ?? "").isEmpty
             activeIsDarkModeTheme = attributeDict["darkModeTheme"]?.lowercased() == "yes"
             activeExtensions = [
                 attributeDict["ext"],
@@ -205,7 +219,8 @@ private final class UserDefinedLanguageXMLParser: NSObject, XMLParserDelegate {
 
         if activeKeywordDepth == depth, elementName == "Keywords" {
             let listName = activeKeywordListName ?? "Keywords1"
-            let text = activeKeywordText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let raw = activeKeywordText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let text = listName == "Delimiters" ? normalizeDelimiters(raw) : raw
             if listName.isUserDefinedLanguageKeywordList1 {
                 activeKeywords.append(contentsOf: activeKeywordText.splitKeywordList())
             } else if !text.isEmpty {

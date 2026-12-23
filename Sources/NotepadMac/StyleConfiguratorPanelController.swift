@@ -316,7 +316,7 @@ final class StyleConfiguratorPanelController: NSWindowController {
         foregroundWell.color = NSColor(styleColor: style.foreground ?? StyleColor(red: 0, green: 0, blue: 0))
         backgroundWell.color = NSColor(styleColor: style.background ?? StyleColor(red: 255, green: 255, blue: 255))
         fontNameField.stringValue = style.fontName ?? ""
-        fontSizeField.integerValue = style.fontSize ?? Int(AppPreferences.defaultValue.editorFontSize)
+        fontSizeField.integerValue = LexerStyle.validFontSize(style.fontSize) ?? Int(AppPreferences.defaultValue.editorFontSize)
         fontSizeStepper.integerValue = fontSizeField.integerValue
         boldButton.state = style.isBold ? .on : .off
         italicButton.state = style.isItalic ? .on : .off

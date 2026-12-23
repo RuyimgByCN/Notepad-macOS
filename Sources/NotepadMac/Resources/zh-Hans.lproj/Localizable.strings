@@ -1541,3 +1541,51 @@
 "diff.status.computing" = "正在计算对比…";
 
 "find.status.emptyRegexMatch" = "此正则表达式会匹配空字符串。";
+"findInFiles.ignoreUnsaved" = "跳过未保存修改的文件";
+"findInFiles.respectGitIgnore" = "遵循 .gitignore";
+"findInFiles.includeHidden" = "包含隐藏文件";
+"findInFiles.searchingCount" = "正在查找... (%d)";
+"findInFiles.resultLimitReached" = "找到 %d 个结果（已达上限）";
+"findInFiles.cancelled" = "已取消查找";
+
+/* 快速打开 */
+"file.quickOpen" = "快速打开...";
+"quickOpen.title" = "快速打开";
+"quickOpen.placeholder" = "输入文件名、路径或 :行号[:列号]";
+"quickOpen.hint" = "↑ ↓ 选择  ↵ 打开  Esc 关闭";
+"quickOpen.indexing" = "正在索引工作区...";
+"quickOpen.matchCount" = "%d 项";
+"quickOpen.goToLineHint" = "跳转到当前文档第 %d 行";
+"quickOpen.accessibility.results" = "快速打开结果列表";
+"quickOpen.badge.open" = "已打开";
+"quickOpen.badge.openDirty" = "已打开 • 已修改";
+"quickOpen.badge.workspace" = "工作区";
+"quickOpen.badge.recent" = "最近打开";
+
+/* 命令面板 */
+"view.commandPalette" = "命令面板...";
+"commandPalette.title" = "命令面板";
+"commandPalette.placeholder" = "输入命令名、分类，或输入 @ 跳转符号...";
+"commandPalette.hint" = "↑ ↓ 选择  ↵ 执行  Esc 关闭  (@ 符号)";
+"commandPalette.matchCount" = "%d 条命令";
+"commandPalette.category.symbols" = "符号";
+"commandPalette.accessibility.results" = "命令面板结果列表";
+
+/* 文件对比增强 */
+"diff.compareActiveWithDisk" = "对比当前文档与磁盘版本";
+"diff.compareActiveWithClipboard" = "对比当前文档与剪贴板";
+"diff.compareSelectionWithClipboard" = "对比选中内容与剪贴板";
+"diff.noDiskFileMessage" = "当前文档尚未保存到磁盘。";
+"diff.emptyClipboardMessage" = "剪贴板中没有文本内容。";
+"diff.emptySelectionMessage" = "请先在当前文档中选中文本。";
+"diff.binaryRejectedMessage" = "“%@”似乎是二进制文件，无法进行文本对比。";
+"diff.sizeLimitMessage" = "“%@”（%@）超出了文本对比大小限制（%@）。";
+"diff.clipboardTitle" = "剪贴板";
+"diff.selectionTitle" = "%@ (选区)";
+"diff.diskSuffix" = "%@ (磁盘)";
+"diff.currentSuffix" = "%@ (当前)";
+"documentMap.sampledSummary" = "%@    %d 行（已采样 %d 行）";
+"window.sortTabs" = "排序标签";
+"window.unpinTitle" = "排序标签";
+"window.unpinMessage" = "要先取消固定所有标签，再按列表顺序排序吗？";
+"window.unpinSort" = "取消固定并排序";

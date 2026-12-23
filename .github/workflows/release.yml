@@ -36,7 +36,7 @@ jobs:
       # version comes from the git tag, not upstream resource.h.
       - name: Restore upstream Notepad++ source
         run: |
-          NPP_COMMIT="eb7ae49b7d25d1108abf6457ec23577409282e0c"
+          NPP_COMMIT="afe1c971f3666b125ebfccf57b19f282e13ef0ac"
           git clone --filter=blob:none \
             https://github.com/notepad-plus-plus/notepad-plus-plus.git \
             upstream/notepad-plus-plus

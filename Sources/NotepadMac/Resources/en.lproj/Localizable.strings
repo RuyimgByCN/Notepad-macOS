@@ -1541,3 +1541,51 @@
 "diff.status.computing" = "Computing comparison…";
 
 "find.status.emptyRegexMatch" = "The regular expression matches empty strings.";
+"findInFiles.ignoreUnsaved" = "Skip files with unsaved changes";
+"findInFiles.respectGitIgnore" = "Respect .gitignore";
+"findInFiles.includeHidden" = "Include hidden files";
+"findInFiles.searchingCount" = "Searching... (%d)";
+"findInFiles.resultLimitReached" = "%d result(s) found (limit reached)";
+"findInFiles.cancelled" = "Search cancelled";
+
+/* Quick Open */
+"file.quickOpen" = "Quick Open...";
+"quickOpen.title" = "Quick Open";
+"quickOpen.placeholder" = "Type file name, path, or :line[:column]";
+"quickOpen.hint" = "↑ ↓ Select  ↵ Open  Esc Close";
+"quickOpen.indexing" = "Indexing workspace...";
+"quickOpen.matchCount" = "%d item(s)";
+"quickOpen.goToLineHint" = "Go to line %d in current file";
+"quickOpen.accessibility.results" = "Quick Open results";
+"quickOpen.badge.open" = "Open";
+"quickOpen.badge.openDirty" = "Open • Modified";
+"quickOpen.badge.workspace" = "Workspace";
+"quickOpen.badge.recent" = "Recent";
+
+/* Command Palette */
+"view.commandPalette" = "Command Palette...";
+"commandPalette.title" = "Command Palette";
+"commandPalette.placeholder" = "Type a command, or @ to jump to symbol...";
+"commandPalette.hint" = "↑ ↓ Select  ↵ Run  Esc Close  (@ Symbols)";
+"commandPalette.matchCount" = "%d command(s)";
+"commandPalette.category.symbols" = "Symbols";
+"commandPalette.accessibility.results" = "Command Palette results";
+
+/* File compare additions */
+"diff.compareActiveWithDisk" = "Compare Active Document with Saved on Disk";
+"diff.compareActiveWithClipboard" = "Compare Active Document with Clipboard";
+"diff.compareSelectionWithClipboard" = "Compare Selection with Clipboard";
+"diff.noDiskFileMessage" = "The active document has not been saved to disk yet.";
+"diff.emptyClipboardMessage" = "The clipboard does not contain any text.";
+"diff.emptySelectionMessage" = "Select text in the active document before comparing with clipboard.";
+"diff.binaryRejectedMessage" = "\"%@\" appears to be a binary file and cannot be compared as text.";
+"diff.sizeLimitMessage" = "\"%@\" (%@) exceeds the text comparison limit (%@).";
+"diff.clipboardTitle" = "Clipboard";
+"diff.selectionTitle" = "%@ (Selection)";
+"diff.diskSuffix" = "%@ (Disk)";
+"diff.currentSuffix" = "%@ (Current)";
+"documentMap.sampledSummary" = "%@    %d lines (sampled: %d)";
+"window.sortTabs" = "Sort Tabs";
+"window.unpinTitle" = "Sort Tabs";
+"window.unpinMessage" = "Unpin all tabs before sorting?";
+"window.unpinSort" = "Unpin and Sort";

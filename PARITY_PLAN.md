@@ -1,13 +1,17 @@
 # Notepad++ 功能补齐计划 (native-macos)
 
 > ✅ 主计划条目已全部完成（2026-06-13）。此后按上游小版本增量补齐。
-> 当前构建基准：**v8.9.9.1**，CI `NPP_COMMIT` = `eb7ae49b7d25d1108abf6457ec23577409282e0c`
+> 当前构建基准：**v8.9.9.1**，CI `NPP_COMMIT` = `afe1c971f3666b125ebfccf57b19f282e13ef0ac`
 > （见 `.github/workflows/release.yml` / `scripts/package-macos.sh`）。
+> 2026-12-22 同步 Scintilla 5.7.0 和 Lexilla 5.6.0。Lexilla 构建改用上游要求的
+> C++20，合入上游 LexUser 大小写转换及字符判断更新，保留 macOS 的 `_itoa` 适配。
+> 本机 arm64 两项依赖构建、`swift build` 和 `swift test --filter 'Lexilla|UDL|Scintilla'`
+> （24 项）通过。后续移植及全量测试见下节。
 > 2026-11-03 同步上游源码及依赖：Scintilla 5.6.8、Lexilla 5.5.5、Boost 1.92.0。
 > 此次同步包含上游函数列表 XML 更新；新增 Windows UI 行为不代表已完成 macOS 功能对齐。
 > 2026-11-04 增量同步 Scintilla 5.6.9（XPM 图标颜色回归修复），并移植上游 UDL
 > 重新着色的视口保持逻辑；同时保留自动换行子行及水平滚动位置。
-> 本次验证：Scintilla / Lexilla 通用构建、`swift build`、全量 930 项测试通过；
+> 2026-11-04 验证：Scintilla / Lexilla 通用构建、`swift build`、全量 930 项测试通过；
 > 新增 UDL 回归覆盖独立 / 共享视图及自动换行开关，修复前可复现跳动。
 
 基于 2026-06 对 `Sources/` 与上游 `PowerEditor` 菜单/功能集的差距分析。
@@ -16,6 +20,33 @@
 `NotepadMacCore` 并配套单元测试。
 
 ---
+
+## 上游增量移植（2026-12-22）
+
+对照上次 CI 固定提交 `eb7ae49b7` 到 `afe1c971f` 的 63 个提交。下表记录本次在 macOS 工作区的改动和验证范围。11 月已移植的功能保留原记录。
+
+| 上游提交 | macOS 行为与回归范围 |
+| --- | --- |
+| `3fad6159e`、`148c1e17d` | C#、Java、ActionScript、Swift、Go、JavaScript、TypeScript 启用下划线数字分隔符。R 使用 3 组基本关键字和 8 个标识符子样式。按字节读取 Scintilla 样式，检查 R 内置对象颜色及切回 C++ 的单引号分隔符。 |
+| `1c7b23e4e` | 导入主题时只接受 1 到 99 的字号。非法覆盖值回退到主题值，样式面板仍限制为 6 到 48。 |
+| `ff2530a47`、`4cd56911a` | “窗口”对话框按列排序后，可将整份列表顺序应用到标签。存在固定标签时先确认全部取消固定，取消或列表成员变化时放弃。保留窗口菜单现有的分组排序。文档列表回归覆盖排序、切换、重排和关闭。 |
+| `255987b08`、`5b8f339e2`、`59deaaefd` | 会话快照恢复时同名 UDL 优先。删除后重新应用内置语言并保留正文。导入旧版 Delimiters 时补足 6 个字符并转换为 24 个槽位，兼容已有的新版编码。 |
+| `75008a8cb`、`f410e936f` | 偏好面板关闭时提交仍在编辑的字段，UDL 修改立即写入。切换界面语言时，从当前文档和排序状态重建窗口菜单。 |
+| `b32f629d8`、`d0bf05cbd`、`d8602570e` | 检查中日韩文件名和目录补全。另存为和另存副本在系统确认覆盖前按文件名补扩展名。内联 API 补全按首字符索引候选，覆盖 5000 项无匹配及精确前缀排除。 |
+| `907276dab`、`2ccef4531` | 使用 AppKit 中键事件关闭后台标签并恢复焦点。已保存且未固定的标签拖出窗口时通过独立实例打开。修复 `-nosession` 忽略目标文件，按目标屏幕可见范围约束窗口。测试覆盖鼠标事件、参数解析、负坐标屏幕和右侧越界。 |
+| NativeLang | 审查 19 份 XML 差异，选择性合并 18 份中的 16 条默认换行文案和 17 条解锁排序提示。意大利语不涉及这两个条目。中英文继续使用内置字符串，验证德语和法语映射。 |
+
+回归文件为 `Tests/NotepadMacTests/EditorHighlightingTests.swift`、`Tests/NotepadMacTests/UpstreamEditorParityTests.swift` 和 `Tests/NotepadMacCoreTests/UpstreamParityTests.swift`。
+
+本机 arm64 修改前全量通过 976 项。新增 15 项，`swift build`、`swift test` 全量通过 **991 项**（308 XCTest、184 项应用 Swift Testing、499 项核心 Swift Testing）。`git diff --check`、中英文 `plutil -lint` 及 18 份 NativeLang XML 新增条目对照上游通过。
+
+验证时发现部分运行虽返回 0，应用测试却缺少结束汇总。串行运行 `swift test --no-parallel` 完整通过。面板测试随后改为直接配置控件，不调用显示窗口和激活应用的流程。默认模式连续两次完整通过，均按三个测试目标的结束汇总核对数量。
+
+验证边界包括以下几点。
+
+- 拖出标签使用合成 AppKit 事件并检查传递的坐标与文件参数。未实际启动第二个进程或连接多台显示器。
+- 另存为覆盖文件名委托，未操作系统覆盖确认面板。补全使用功能断言，未测量真实输入延迟。
+- 2026-12-22 本地 arm64 构建已从 DMG 提取验证，签名、架构和空白 Rust 文档启动检查通过。未安装。2026-12-23 发布准备沿用上游 `8.9.9.1` 和已测试的 `afe1c971f`。后续上游 `b8038606a` 仅涉及 Windows 安装器。
 
 ## 上游近期改动移植（2026-11-30）
 

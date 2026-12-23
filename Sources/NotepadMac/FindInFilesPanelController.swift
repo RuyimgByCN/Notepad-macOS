@@ -12,7 +12,8 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate {
     private let resultsStore: FindInFilesResultsStore
     private var onResultsUpdated: (() -> Void)?
     private var searchScope: SearchScope = .directory
-    private var searchTask: Task<[FindInFilesMatch], Never>?
+    private var searchTask: Task<Void, Never>?
+    private var streamContinuation: AsyncStream<[FindInFilesMatch]>.Continuation?
     private var searchID = UUID()
 
     private let findField = NSTextField(string: "")
@@ -25,6 +26,8 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate {
     private let wholeWordButton = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     private let purgeBeforeSearchButton = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     private let ignoreUnsavedButton = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    private let respectGitIgnoreButton = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    private let includeHiddenFilesButton = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     /// Called to collect dirty (unsaved) file paths from open editors for filtering
     var getDirtyFilePaths: (() -> Set<String>)?
     private let searchModeControl = NSSegmentedControl()
@@ -71,6 +74,7 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate {
     }
 
     deinit {
+        streamContinuation?.finish()
         searchTask?.cancel()
         NotificationCenter.default.removeObserver(self)
     }
@@ -80,6 +84,8 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate {
     }
 
     private func cancelSearch() {
+        streamContinuation?.finish()
+        streamContinuation = nil
         searchTask?.cancel()
         searchTask = nil
         searchID = UUID()
@@ -143,12 +149,16 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate {
             browseButton.isHidden = false
             filterLabel.isHidden = false
             filterField.isHidden = false
+            respectGitIgnoreButton.isHidden = false
+            includeHiddenFilesButton.isHidden = false
         case .fileList:
             directoryLabel.isHidden = true
             directoryField.isHidden = true
             browseButton.isHidden = true
             filterLabel.isHidden = true
             filterField.isHidden = true
+            respectGitIgnoreButton.isHidden = true
+            includeHiddenFilesButton.isHidden = true
         }
     }
 
@@ -164,7 +174,9 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate {
         matchCaseButton.title = Localization.string(.findMatchCase, default: "Match Case")
         wholeWordButton.title = Localization.string(.findWholeWord, default: "Whole Word")
         purgeBeforeSearchButton.title = Localization.string(.findInFilesPurgeBeforeSearch, default: "Purge before each search")
-        ignoreUnsavedButton.title = "Skip files with unsaved changes"
+        ignoreUnsavedButton.title = Localization.string(.findInFilesIgnoreUnsaved, default: "Skip files with unsaved changes")
+        respectGitIgnoreButton.title = Localization.string(.findInFilesRespectGitIgnore, default: "Respect .gitignore")
+        includeHiddenFilesButton.title = Localization.string(.findInFilesIncludeHidden, default: "Include hidden files")
         searchModeControl.setLabel(Localization.string(.findModeNormal, default: "Normal"), forSegment: 0)
         searchModeControl.setLabel(Localization.string(.findModeExtended, default: "Extended"), forSegment: 1)
         searchModeControl.setLabel(Localization.string(.findModeRegex, default: "Regex"), forSegment: 2)
@@ -225,12 +237,17 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate {
         searchModeControl.setLabel(Localization.string(.findModeExtended, default: "Extended"), forSegment: 1)
         searchModeControl.setLabel(Localization.string(.findModeRegex, default: "Regex"), forSegment: 2)
 
+        respectGitIgnoreButton.state = .on
+        includeHiddenFilesButton.state = .off
+
         let allViews: [NSView] = [
             findLabel, findField,
             replaceLabel, replaceField,
             directoryLabel, directoryField, browseButton,
             filterLabel, filterField,
-            matchCaseButton, wholeWordButton, purgeBeforeSearchButton, ignoreUnsavedButton, searchModeControl,
+            matchCaseButton, wholeWordButton, purgeBeforeSearchButton, ignoreUnsavedButton,
+            respectGitIgnoreButton, includeHiddenFilesButton,
+            searchModeControl,
             findButton, replaceAllButton, cancelButton,
             statusField,
             resultsScrollView
@@ -294,8 +311,14 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate {
             ignoreUnsavedButton.leadingAnchor.constraint(equalTo: purgeBeforeSearchButton.trailingAnchor, constant: 16),
             ignoreUnsavedButton.centerYAnchor.constraint(equalTo: purgeBeforeSearchButton.centerYAnchor),
 
+            respectGitIgnoreButton.leadingAnchor.constraint(equalTo: findField.leadingAnchor),
+            respectGitIgnoreButton.topAnchor.constraint(equalTo: purgeBeforeSearchButton.bottomAnchor, constant: 8),
+
+            includeHiddenFilesButton.leadingAnchor.constraint(equalTo: respectGitIgnoreButton.trailingAnchor, constant: 16),
+            includeHiddenFilesButton.centerYAnchor.constraint(equalTo: respectGitIgnoreButton.centerYAnchor),
+
             searchModeControl.leadingAnchor.constraint(equalTo: findField.leadingAnchor),
-            searchModeControl.topAnchor.constraint(equalTo: purgeBeforeSearchButton.bottomAnchor, constant: 8),
+            searchModeControl.topAnchor.constraint(equalTo: respectGitIgnoreButton.bottomAnchor, constant: 8),
 
             // Buttons
             findButton.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -18),
@@ -414,11 +437,15 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate {
 
         let perLine = editor?.preferencesStore.load().perLineResultInFind ?? false
         let purge = purgeBeforeSearchButton.state == .on
-        let task: Task<[FindInFilesMatch], Never>
+        let currentSearchID = searchID
+        let resultsSearchID = resultsStore.beginSearch()
+        replaceAllButton.isEnabled = false
+
         switch searchScope {
         case .directory:
             let directory = directoryField.stringValue
             guard !directory.isEmpty else {
+                replaceAllButton.isEnabled = true
                 NSSound.beepUnlessMuted()
                 return
             }
@@ -426,56 +453,106 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate {
             guard FileManager.default.fileExists(atPath: directory),
                   (try? dirURL.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
             else {
+                replaceAllButton.isEnabled = true
                 statusField.stringValue = Localization.string(.findInFilesInvalidDirectory, default: "Invalid directory")
                 return
             }
             let skipPaths: Set<String> = ignoreUnsavedButton.state == .on
                 ? (getDirtyFilePaths?() ?? []) : []
             let filters = FindInFilesSearch.parseFilters(filterField.stringValue)
-            task = Task.detached(priority: .userInitiated) {
-                FindInFilesSearch.searchInDirectory(
+            let directoryOptions = FindInFilesSearch.DirectorySearchOptions(
+                respectGitIgnore: respectGitIgnoreButton.state == .on,
+                includeHiddenFiles: includeHiddenFilesButton.state == .on
+            )
+            let (stream, continuation) = AsyncStream.makeStream(of: [FindInFilesMatch].self)
+            streamContinuation = continuation
+
+            let workerTask = Task.detached(priority: .userInitiated) {
+                let summary = FindInFilesSearch.streamSearchInDirectory(
                     dirURL, query: query, filters: filters, matchCase: matchCase,
                     wholeWord: wholeWord, searchMode: searchMode,
-                    skipPaths: skipPaths, perLineResult: perLine
+                    skipPaths: skipPaths, perLineResult: perLine,
+                    directoryOptions: directoryOptions,
+                    onBatch: { batch in
+                        continuation.yield(batch)
+                    }
                 )
+                continuation.finish()
+                return summary
             }
+
+            searchTask = Task { [weak self] in
+                for await batch in stream {
+                    guard let self, self.searchID == currentSearchID, !Task.isCancelled else { break }
+                    self.results.append(contentsOf: batch)
+                    self.resultsTable.reloadData()
+                    self.statusField.stringValue = String(
+                        format: Localization.string(.findInFilesSearchingCount, default: "Searching... (%d)"),
+                        self.results.count
+                    )
+                }
+
+                let summary = await workerTask.value
+                guard let self, self.searchID == currentSearchID, !workerTask.isCancelled else { return }
+                self.searchTask = nil
+                self.streamContinuation = nil
+                self.replaceAllButton.isEnabled = true
+                self.results = summary.matches
+                self.resultsTable.reloadData()
+                self.fitResultsColumnToContent()
+                if self.resultsStore.isCurrentSearch(resultsSearchID) {
+                    self.resultsStore.setResults(summary.matches, purgeFirst: purge)
+                    self.onResultsUpdated?()
+                }
+
+                if summary.matches.isEmpty {
+                    self.statusField.stringValue = Localization.string(.findInFilesNoResults, default: "No results found")
+                } else if summary.reachedLimit {
+                    self.statusField.stringValue = String(
+                        format: Localization.string(.findInFilesResultLimitReached, default: "%d result(s) found (limit reached)"),
+                        summary.matches.count
+                    )
+                } else {
+                    self.statusField.stringValue = String(
+                        format: Localization.string(.findInFilesResultCount, default: "%d result(s) found"),
+                        summary.matches.count
+                    )
+                }
+            }
+
         case let .fileList(urls, _):
             guard !urls.isEmpty else {
+                replaceAllButton.isEnabled = true
                 statusField.stringValue = Localization.string(.findInFilesNoResults, default: "No results found")
                 return
             }
-            task = Task.detached(priority: .userInitiated) {
+            let workerTask = Task.detached(priority: .userInitiated) {
                 FindInFilesSearch.searchInFiles(
                     urls, query: query, matchCase: matchCase, wholeWord: wholeWord,
                     searchMode: searchMode, perLineResult: perLine
                 )
             }
-        }
+            searchTask = Task { [weak self] in
+                let foundResults = await workerTask.value
+                guard let self, self.searchID == currentSearchID, !workerTask.isCancelled else { return }
+                self.searchTask = nil
+                self.replaceAllButton.isEnabled = true
+                self.results = foundResults
+                self.resultsTable.reloadData()
+                self.fitResultsColumnToContent()
+                if self.resultsStore.isCurrentSearch(resultsSearchID) {
+                    self.resultsStore.setResults(foundResults, purgeFirst: purge)
+                    self.onResultsUpdated?()
+                }
 
-        searchTask = task
-        let currentSearchID = searchID
-        let resultsSearchID = resultsStore.beginSearch()
-        replaceAllButton.isEnabled = false
-        Task { [weak self] in
-            let foundResults = await task.value
-            guard let self, self.searchID == currentSearchID, !task.isCancelled else { return }
-            self.searchTask = nil
-            self.replaceAllButton.isEnabled = true
-            self.results = foundResults
-            self.resultsTable.reloadData()
-            self.fitResultsColumnToContent()
-            if self.resultsStore.isCurrentSearch(resultsSearchID) {
-                self.resultsStore.setResults(foundResults, purgeFirst: purge)
-                self.onResultsUpdated?()
-            }
-
-            if foundResults.isEmpty {
-                self.statusField.stringValue = Localization.string(.findInFilesNoResults, default: "No results found")
-            } else {
-                self.statusField.stringValue = String(
-                    format: Localization.string(.findInFilesResultCount, default: "%d result(s) found"),
-                    foundResults.count
-                )
+                if foundResults.isEmpty {
+                    self.statusField.stringValue = Localization.string(.findInFilesNoResults, default: "No results found")
+                } else {
+                    self.statusField.stringValue = String(
+                        format: Localization.string(.findInFilesResultCount, default: "%d result(s) found"),
+                        foundResults.count
+                    )
+                }
             }
         }
     }
@@ -544,6 +621,11 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate {
     }
 
     @objc private func closePanel(_ sender: Any?) {
+        if searchTask != nil {
+            cancelSearch()
+            statusField.stringValue = Localization.string(.findInFilesCancelled, default: "Search cancelled")
+            return
+        }
         window?.close()
     }
 

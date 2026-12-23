@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import NotepadMacCore
 
@@ -94,4 +95,107 @@ import Testing
     #expect(language.scintillaKeywordSets.map(\.index) == [0, 1, 2, 3])
     let sparse = LanguageDefinition(name: "fcST", keywordGroups: ["instre1": ["if"], "type4": ["pragma"]])
     #expect(sparse.scintillaKeywordSets.map(\.index) == [0, 5])
+}
+
+@Test func streamDirectorySearchRespectsGitIgnoreHiddenFilesBinarySkipAndLimit() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: "find-stream-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    try """
+    ignored.txt
+    ignoredDir/
+    *.log
+    !keep.log
+    """.write(to: root.appending(path: ".gitignore"), atomically: true, encoding: .utf8)
+
+    try "needle one\nneedle two\n".write(to: root.appending(path: "visible.txt"), atomically: true, encoding: .utf8)
+    try "needle ignored\n".write(to: root.appending(path: "ignored.txt"), atomically: true, encoding: .utf8)
+    try "needle log\n".write(to: root.appending(path: "drop.log"), atomically: true, encoding: .utf8)
+    try "needle keep\n".write(to: root.appending(path: "keep.log"), atomically: true, encoding: .utf8)
+    try "needle hidden\n".write(to: root.appending(path: ".secret.txt"), atomically: true, encoding: .utf8)
+
+    let ignoredDir = root.appending(path: "ignoredDir")
+    try FileManager.default.createDirectory(at: ignoredDir, withIntermediateDirectories: true)
+    try "needle inside ignored dir\n".write(to: ignoredDir.appending(path: "file.txt"), atomically: true, encoding: .utf8)
+
+    // Binary file containing NUL bytes + needle text
+    var binaryData = Data([0x89, 0x50, 0x4E, 0x47, 0x00, 0x00])
+    binaryData.append("needle binary".data(using: .utf8)!)
+    try binaryData.write(to: root.appending(path: "image.dat"))
+
+    let collectedBatches = OSAllocatedUnfairLock(initialState: [[FindInFilesMatch]]())
+    let summary = FindInFilesSearch.streamSearchInDirectory(
+        root,
+        query: "needle",
+        filters: [],
+        matchCase: true,
+        wholeWord: false,
+        directoryOptions: .init(respectGitIgnore: true, includeHiddenFiles: false, followSymlinks: false, maxResults: 100, skipBinaryFiles: true),
+        batchSize: 1,
+        onBatch: { batch in
+            collectedBatches.withLock { $0.append(batch) }
+        }
+    )
+
+    #expect(!summary.reachedLimit)
+    #expect(Set(summary.matches.map { URL(fileURLWithPath: $0.filePath).lastPathComponent }) == ["keep.log", "visible.txt"])
+    #expect(summary.matches.count == 3)
+    #expect(collectedBatches.withLock { $0 }.flatMap { $0 } == summary.matches)
+
+    // Verify result cap
+    let capped = FindInFilesSearch.streamSearchInDirectory(
+        root,
+        query: "needle",
+        filters: [],
+        matchCase: true,
+        wholeWord: false,
+        directoryOptions: .init(respectGitIgnore: true, includeHiddenFiles: false, maxResults: 2),
+        batchSize: 1,
+        onBatch: { _ in }
+    )
+    #expect(capped.reachedLimit)
+    #expect(capped.matches.count == 2)
+
+    // Verify includeHiddenFiles = true finds .secret.txt while still respecting .gitignore
+    let withHidden = FindInFilesSearch.searchInDirectory(
+        root,
+        query: "needle",
+        filters: [],
+        matchCase: true,
+        wholeWord: false,
+        directoryOptions: .init(respectGitIgnore: true, includeHiddenFiles: true, maxResults: 100)
+    )
+    #expect(Set(withHidden.map { URL(fileURLWithPath: $0.filePath).lastPathComponent }) == [".secret.txt", "keep.log", "visible.txt"])
+}
+
+@Test func streamDirectorySearchPreventsSymlinkCycle() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: "find-symlink-\(UUID().uuidString)")
+    let sub = root.appending(path: "sub")
+    try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    try "needle loop\n".write(to: sub.appending(path: "a.txt"), atomically: true, encoding: .utf8)
+    let loopLink = sub.appending(path: "loop")
+    try FileManager.default.createSymbolicLink(at: loopLink, withDestinationURL: root)
+
+    let defaultMatches = FindInFilesSearch.searchInDirectory(
+        root,
+        query: "needle",
+        filters: [],
+        matchCase: true,
+        wholeWord: false,
+        directoryOptions: .init(followSymlinks: false)
+    )
+    #expect(defaultMatches.count == 1)
+
+    let followMatches = FindInFilesSearch.searchInDirectory(
+        root,
+        query: "needle",
+        filters: [],
+        matchCase: true,
+        wholeWord: false,
+        directoryOptions: .init(followSymlinks: true)
+    )
+    #expect(followMatches.count == 1)
 }

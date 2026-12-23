@@ -54,6 +54,7 @@ final class EditorTabBarView: NSView {
     private var peekGeneration = 0
     var onNewTab: (() -> Void)?
     /// Called when user drags a tab to a new position. Args: identity, target index.
+    var onDropTabOutsideWindow: ((EditorTabIdentity, NSPoint) -> Void)?
     var onReorderTab: ((EditorTabIdentity, Int) -> Void)?
     /// When true, double-clicking a tab closes it
     var doubleClickClosesTab = false
@@ -107,7 +108,7 @@ final class EditorTabBarView: NSView {
 
     // MARK: - Drag state
     private var draggedButton: EditorTabButton?
-    private var dragStartX: CGFloat = 0
+    private var dragStart = NSPoint.zero
     private var dragButtonOriginalFrame: CGRect = .zero
     private var isDraggingTab = false
     private var mouseDownInEmptyArea = false
@@ -234,7 +235,7 @@ final class EditorTabBarView: NSView {
         guard !lockDragDrop else { return }
         let docLoc = documentView.convert(event.locationInWindow, from: nil)
         draggedButton = btn
-        dragStartX = docLoc.x
+        dragStart = docLoc
         dragButtonOriginalFrame = btn.frame
         isDraggingTab = false
     }
@@ -242,8 +243,8 @@ final class EditorTabBarView: NSView {
     private func continueTabDrag(with event: NSEvent) {
         guard let btn = draggedButton, !lockDragDrop else { return }
         let docLoc = documentView.convert(event.locationInWindow, from: nil)
-        let delta = docLoc.x - dragStartX
-        guard isDraggingTab || abs(delta) >= dragActivationDistance else { return }
+        let delta = docLoc.x - dragStart.x
+        guard isDraggingTab || max(abs(delta), abs(docLoc.y - dragStart.y)) >= dragActivationDistance else { return }
         isDraggingTab = true
         btn.alphaValue = 0.6
         var newFrame = dragButtonOriginalFrame
@@ -290,6 +291,13 @@ final class EditorTabBarView: NSView {
 
         // Snap back and trigger reorder if position changed
         rebuildTabs()
+        if let window, let onDropTabOutsideWindow {
+            let drop = window.convertPoint(toScreen: event.locationInWindow)
+            if !window.frame.insetBy(dx: -12, dy: -12).contains(drop) {
+                onDropTabOutsideWindow(btn.item.identity, drop)
+                return true
+            }
+        }
         if targetIndex != sourceIndex {
             onReorderTab?(btn.item.identity, targetIndex)
         }
@@ -597,6 +605,16 @@ final class EditorTabButton: NSView {
         onClose()
     }
 
+    override func otherMouseDown(with event: NSEvent) {
+        guard event.buttonNumber == 2 else { super.otherMouseDown(with: event); return }
+        let owner = window
+        onClose()
+        // Closing a background tab leaves the current editor in the same window.
+        if let owner, owner.attachedSheet == nil, let editor = owner.windowController as? EditorWindowController {
+            owner.makeFirstResponder(editor.editorSurface.firstResponder)
+        }
+    }
+
     @objc private func pinTapped() {
         onContextAction(.togglePin)
     }
@@ -606,11 +624,6 @@ final class EditorTabButton: NSView {
         if closeBtn.frame.insetBy(dx: -4, dy: -4).contains(loc) { return }
         if !pinBtn.isHidden && pinBtn.frame.insetBy(dx: -4, dy: -4).contains(loc) {
             pinTapped()
-            return
-        }
-        // Middle-click closes the tab
-        if event.buttonNumber == 2 {
-            onClose()
             return
         }
         if event.clickCount == 2 && doubleClickClosesTab {

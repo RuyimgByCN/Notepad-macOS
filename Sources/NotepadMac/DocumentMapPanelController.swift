@@ -1,9 +1,44 @@
 import AppKit
 
 struct DocumentMapEntry: Equatable {
+    static let largeDocumentLineThreshold = 20_000
+    static let maxSampledEntries = 2_000
+
     let line: Int
     let utf16Location: Int
     let preview: String
+
+    static func sampledEntries(
+        lineCount: Int,
+        maxEntries: Int = maxSampledEntries,
+        linePreview: (Int) -> String
+    ) -> [DocumentMapEntry] {
+        let clampedLines = max(1, lineCount)
+        let cap = max(2, maxEntries)
+        if clampedLines <= cap {
+            return (0..<clampedLines).map { zeroBased in
+                DocumentMapEntry(
+                    line: zeroBased + 1,
+                    utf16Location: -1,
+                    preview: linePreview(zeroBased)
+                )
+            }
+        }
+        var entries: [DocumentMapEntry] = []
+        entries.reserveCapacity(cap)
+        var previousLine = -1
+        for i in 0..<cap {
+            let zeroBased = Int((Int64(i) * Int64(clampedLines - 1)) / Int64(cap - 1))
+            if zeroBased == previousLine { continue }
+            previousLine = zeroBased
+            entries.append(DocumentMapEntry(
+                line: zeroBased + 1,
+                utf16Location: -1,
+                preview: linePreview(zeroBased)
+            ))
+        }
+        return entries
+    }
 
     static func entries(in text: String) -> [DocumentMapEntry] {
         let nsText = text as NSString
@@ -69,6 +104,8 @@ final class DocumentMapPanelController: NSObject, NSTableViewDataSource, NSTable
     private var entries: [DocumentMapEntry] = []
     private var onSelect: ((DocumentMapEntry) -> Void)?
     private var currentDocumentName = ""
+    private var isSampledMode = false
+    private var totalDocumentLines = 0
 
     override init() {
         super.init()
@@ -102,14 +139,75 @@ final class DocumentMapPanelController: NSObject, NSTableViewDataSource, NSTable
 
     func update(documentName: String, text: String, currentLine: Int) {
         currentDocumentName = documentName
+        isSampledMode = false
         self.entries = DocumentMapEntry.entries(in: text)
+        totalDocumentLines = entries.count
         refreshLocalizedStrings()
         tableView.reloadData()
-        let selectedIndex = max(0, min(entries.count - 1, currentLine - 1))
-        if !entries.isEmpty {
-            tableView.selectRowIndexes(IndexSet(integer: selectedIndex), byExtendingSelection: false)
-            tableView.scrollRowToVisible(selectedIndex)
+        highlightLine(currentLine)
+    }
+
+    func showSampled(
+        documentName: String,
+        totalLines: Int,
+        currentLine: Int,
+        linePreview: (Int) -> String,
+        onSelect: @escaping (DocumentMapEntry) -> Void
+    ) {
+        currentDocumentName = documentName
+        self.onSelect = onSelect
+        updateSampled(
+            documentName: documentName,
+            totalLines: totalLines,
+            currentLine: currentLine,
+            linePreview: linePreview
+        )
+        panel.center()
+        panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func updateSampled(
+        documentName: String,
+        totalLines: Int,
+        currentLine: Int,
+        linePreview: (Int) -> String
+    ) {
+        currentDocumentName = documentName
+        isSampledMode = true
+        totalDocumentLines = max(1, totalLines)
+        self.entries = DocumentMapEntry.sampledEntries(
+            lineCount: totalDocumentLines,
+            linePreview: linePreview
+        )
+        refreshLocalizedStrings()
+        tableView.reloadData()
+        highlightLine(currentLine)
+    }
+
+    func highlightLine(_ currentLine: Int) {
+        guard !entries.isEmpty else { return }
+        let selectedIndex = Self.nearestEntryIndex(in: entries, forLine: currentLine)
+        tableView.selectRowIndexes(IndexSet(integer: selectedIndex), byExtendingSelection: false)
+        tableView.scrollRowToVisible(selectedIndex)
+    }
+
+    static func nearestEntryIndex(in entries: [DocumentMapEntry], forLine targetLine: Int) -> Int {
+        guard !entries.isEmpty else { return 0 }
+        var low = 0
+        var high = entries.count - 1
+        while low < high {
+            let mid = (low + high) / 2
+            if entries[mid].line < targetLine {
+                low = mid + 1
+            } else {
+                high = mid
+            }
         }
+        if low > 0 && abs(entries[low - 1].line - targetLine) <= abs(entries[low].line - targetLine) {
+            return low - 1
+        }
+        return low
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int {
@@ -187,11 +285,23 @@ final class DocumentMapPanelController: NSObject, NSTableViewDataSource, NSTable
         titleField.setAccessibilityLabel(
             Localization.string(.documentMapSummaryAccessibilityLabel, default: "Document map summary")
         )
-        titleField.stringValue = String(
-            format: Localization.string(.documentMapSummary, default: "%@    %d lines"),
-            currentDocumentName,
-            entries.count
-        )
+        if isSampledMode {
+            titleField.stringValue = String(
+                format: Localization.string(
+                    .documentMapSampledSummary,
+                    default: "%@    %d lines (sampled: %d)"
+                ),
+                currentDocumentName,
+                totalDocumentLines,
+                entries.count
+            )
+        } else {
+            titleField.stringValue = String(
+                format: Localization.string(.documentMapSummary, default: "%@    %d lines"),
+                currentDocumentName,
+                entries.count
+            )
+        }
         tableView.setAccessibilityLabel(
             Localization.string(.documentMapTableAccessibilityLabel, default: "Document map lines")
         )

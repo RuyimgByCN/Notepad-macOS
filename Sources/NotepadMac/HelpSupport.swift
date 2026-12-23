@@ -117,10 +117,11 @@ enum HelpSupport {
 
     static func commandLineArgumentsText(appName: String) -> String {
         """
-        Usage: \(appName) [options] [file paths...]
+        Usage: \(appName) [options] [file paths[:line[:column]]...]
 
         Options:
           -help, --help               Print this help and exit
+          -, --stdin                  Read document text from standard input
           -nosession                  Launch without restoring previous session
           -openSession <path>         Open specific session file on launch
           -noPlugin                   Skip loading plugins
@@ -139,10 +140,12 @@ enum HelpSupport {
           -y <y>                      Set window Y position in screen coordinates
 
         Examples:
+          \(appName) file.py:42:8
           \(appName) file.py -l python -n 42
+          \(appName) ~/myproject
+          cat notes.txt | \(appName) -
           \(appName) -nosession -ro /etc/hosts
           \(appName) -openSession ~/work.npsession
-          \(appName) -openFoldersAsWorkspace ~/myproject
         """
     }
 }

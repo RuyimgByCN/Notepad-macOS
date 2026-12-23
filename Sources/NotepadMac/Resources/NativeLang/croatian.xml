@@ -1053,6 +1053,7 @@
 					<Item id="6653" name="Istaknuta pozadina"/>
 					<Item id="6654" name="Okvir"/>
 					<Item id="6655" name="Širina:"/>
+					<Item id="6280" name="Uključi prijelom teksta kao zadanu postavku za svaki dokument"/>
 				</Scintillas>
 
 				<Scintillas2 title="Uređivanje 2">
@@ -1661,6 +1662,7 @@ Iz sigurnosnih razloga, provjerit će se integritet datoteke shortcuts.xml. Kako
 			<ShortcutsXmlTampered title="Sigurnosno upozorenje" message="Čini se da je datoteka shortcuts.xml ručno izmijenjena.
 
 Iz sigurnosnih razloga, pregledajte otvorenu datoteku shortcuts.xml. Ako je sadržaj datoteke u redu, upotrijebite &quot;Validiraj shortcuts.xml&quot; iz izbornika &quot;Pokretanje&quot; kako biste to potvrdili."/>
+			<UnPin2Sort title="Pitanje o sortiranju kartica" message="Nije moguće sortirati prikvačene kartice. Želite li najprije otkvačiti sve prikvačene kartice?"/>
 		</MessageBox>
 		<ClipboardHistory>
 			<PanelTitle name="Povijest međuspremnika"/>

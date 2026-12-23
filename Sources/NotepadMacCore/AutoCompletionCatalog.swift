@@ -111,6 +111,7 @@ public struct AutoCompletionCatalog: Equatable, Sendable {
     public let keywords: [AutoCompletionKeyword]
 
     private let byName: [String: AutoCompletionKeyword]
+    private let inlineNames: [String: [String]]
 
     public init(
         languageDisplayName: String,
@@ -122,6 +123,8 @@ public struct AutoCompletionCatalog: Equatable, Sendable {
         self.keywords = keywords.sorted { lhs, rhs in
             lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
         }
+        // Cache the first folded character instead of scanning every API entry on each keystroke.
+        self.inlineNames = Dictionary(grouping: self.keywords.map(\.name)) { String($0.lowercased().prefix(1)) }
         self.byName = Dictionary(uniqueKeysWithValues: self.keywords.map { ($0.name, $0) })
     }
 
@@ -133,6 +136,12 @@ public struct AutoCompletionCatalog: Equatable, Sendable {
 
     public func keyword(named name: String) -> AutoCompletionKeyword? {
         byName[name]
+    }
+
+    public func inlineCandidates(prefix: String) -> [String] {
+        let folded = prefix.lowercased()
+        guard let first = folded.first, let names = inlineNames[String(first)] else { return [] }
+        return names.filter { $0 != prefix && $0.lowercased().hasPrefix(folded) }
     }
 
     public func completions(prefix: String, limit: Int = 200) -> [AutoCompletionKeyword] {

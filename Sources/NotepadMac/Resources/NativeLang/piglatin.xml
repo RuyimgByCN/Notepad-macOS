@@ -728,6 +728,7 @@
 					<Item id="6231" name="Orderbay Idthway"/>
 					<Item id="6235" name="Onay edgeyay"/>
 					<Item id="6236" name="Enableyay ollingscray eyondbay astlay inelay"/>
+					<Item id="6280" name="Enableyay ordway apwrat ybay efaultday orfay eachyay ocumentday"/>
 				</Scintillas>
 
 				<NewDoc title="New Document">
@@ -1011,6 +1012,7 @@
 			<OpenInAdminMode title="Avesay ailedfay" message="Ethay ilefay annotcay ebay avedsay andyay ityay aymay ebay otectedpray. Oday youyay antway otay aunchlay Notepad++ inyay Administratoryay odemay?"/>
 			<OpenInAdminModeWithoutCloseCurrent title="Avesay ailedfay" message="Ethay ilefay annotcay ebay avedsay andyay ityay aymay ebay otectedpray. Oday youyay antway otay aunchlay Notepad++ inyay Administratoryay odemay?"/>
 			<OpenInAdminModeFailed title="Openyay inyay Administratoryay odemay ailedfay" message="Notepad++ annotcay ebay openedyay inyay Administratoryay odemay."/>
+			<UnPin2Sort title="Ortsay abstay uestionqay" message="Annotcay ortsay innedpay ilesfay. Unpinyay allyay innedpay ilesfay irstlyfay?"/>
 		</MessageBox>
 		<ClipboardHistory>
 			<PanelTitle name="Ipboardclay Istoryhay"/>
