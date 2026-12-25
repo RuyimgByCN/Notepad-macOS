@@ -17,7 +17,7 @@ DIST_DIR="$ROOT_DIR/dist"
 APP_PATH="$DIST_DIR/$APP_NAME.app"
 DMG_PATH="$DIST_DIR/$APP_NAME.dmg"
 UPSTREAM_DIR="$ROOT_DIR/upstream/notepad-plus-plus"
-ICON_SOURCE="$UPSTREAM_DIR/PowerEditor/misc/chameleon/chameleon-pencil-1000.png"
+ICON_SOURCE="$ROOT_DIR/Resources/NotepadMac1024.png"
 ICON_NAME="NotepadMac.icns"
 SCINTILLA_DERIVED_DATA="${MACOS_SCINTILLA_DERIVED_DATA:-$ROOT_DIR/.build/scintilla-derived}"
 SCINTILLA_CONFIGURATION="${MACOS_SCINTILLA_CONFIGURATION:-Release}"
@@ -461,6 +461,9 @@ if [[ -f "$ICON_SOURCE" ]]; then
     done
 
     iconutil -c icns "$ICONSET_DIR" -o "$APP_PATH/Contents/Resources/$ICON_NAME"
+else
+    echo "ERROR: Missing app icon source: $ICON_SOURCE" >&2
+    exit 1
 fi
 
 cat > "$APP_PATH/Contents/Info.plist" <<PLIST
