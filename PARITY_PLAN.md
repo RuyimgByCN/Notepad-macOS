@@ -111,6 +111,13 @@
 
 ## P1 — 编码覆盖补全(约 1 周)✅ 已完成 2026-06-10
 
+2026-12-25 [Issue #1](https://github.com/RuyimgByCN/Notepad-macOS/issues/1) 回归修复。
+普通文件保留 Unicode 优先级，回退到 CP1252 前复用大文件的字符集识别逻辑。
+对识别出的中日韩编码，普通文件还会核对重新编码后的字节是否与原文件一致。
+`LegacyEncodingDetectionTests.swift` 覆盖 GBK 保存重开、手动指定编码、
+GB18030 四字节字符、Big5、Shift-JIS、EUC-KR、CP1252 和 UTF-8。
+本机 `swift test` 全量 993 项通过（308 + 184 + 501）。arm64 安装包通过签名、完整性和启动验证，编码回归在核心层验证。
+
 实现说明:新增 24 种编码(ISO 8859-3/4/5/6/7/8/9/10/13/14、KOI8-U、
 TIS-620、Windows-949、OEM 737/775/852/855/857/860/862/863/865/869),
 Encoding 菜单改为上游式 "Character sets" 地区分组。顺带修复了 4 处

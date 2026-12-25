@@ -450,6 +450,28 @@ public extension String.Encoding {
     }
 }
 
+enum LegacyEncodingDetector {
+    static let cjk: [String.Encoding] = [
+        .gbkEncoding, .big5, .shiftJIS, .japaneseEUC, .EUC_KR, .windowsCP949Encoding
+    ]
+    static let western: [String.Encoding] = [.windowsCP1252, .isoLatin1, .macOSRoman]
+
+    static func suggestedEncoding(for data: Data) -> String.Encoding? {
+        var lossy: ObjCBool = false
+        let detected = NSString.stringEncoding(
+            for: data,
+            encodingOptions: [
+                .allowLossyKey: false,
+                .suggestedEncodingsKey: (cjk + western).map(\.rawValue)
+            ],
+            convertedString: nil,
+            usedLossyConversion: &lossy
+        )
+        guard detected != 0, !lossy.boolValue else { return nil }
+        return String.Encoding(rawValue: detected)
+    }
+}
+
 public enum TextFileCodec {
     public enum ReadError: Error, Equatable, Sendable {
         case unsupportedEncoding
@@ -573,64 +595,44 @@ public enum TextFileCodec {
 
     public static func read(_ url: URL) throws -> LoadedTextFile {
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
-        let legacySingleByteCandidates: [String.Encoding] = [
-            .ascii,
-            .windowsCP1252,
-            .isoLatin1,
-            .macOSRoman
-        ]
         let candidates: [String.Encoding]
         if data.hasUTF8ByteOrderMark {
             candidates = [.utf8]
         } else if data.hasUTF16ByteOrderMark {
             candidates = [.utf16, .utf16LittleEndian, .utf16BigEndian]
         } else if data.looksLikeUTF16LittleEndian {
-            candidates = [.utf16LittleEndian, .utf8, .utf16BigEndian, .utf16] + legacySingleByteCandidates
+            candidates = [.utf16LittleEndian, .utf8, .utf16BigEndian, .utf16]
         } else if data.looksLikeUTF16BigEndian {
-            candidates = [.utf16BigEndian, .utf8, .utf16LittleEndian, .utf16] + legacySingleByteCandidates
+            candidates = [.utf16BigEndian, .utf8, .utf16LittleEndian, .utf16]
         } else {
-            candidates = [.utf8] + legacySingleByteCandidates + [.utf16LittleEndian, .utf16BigEndian, .utf16]
+            candidates = [.utf8]
+        }
+
+        func load(_ encoding: String.Encoding) -> LoadedTextFile? {
+            guard let text = String(data: data, encoding: encoding) else { return nil }
+            return LoadedTextFile(
+                text: text,
+                encoding: encoding,
+                lineEnding: LineEnding.detect(in: text),
+                hasByteOrderMark: data.hasByteOrderMark
+            )
         }
 
         for encoding in candidates {
-            if let text = String(data: data, encoding: encoding) {
-                return LoadedTextFile(
-                    text: text,
-                    encoding: encoding,
-                    lineEnding: LineEnding.detect(in: text),
-                    hasByteOrderMark: data.hasByteOrderMark
-                )
-            }
+            if let file = load(encoding) { return file }
         }
 
-        // Fallback: use ICU-based charset detection for CJK and other encodings
-        var usedLossyConversion: ObjCBool = false
-        let detectedEncoding = NSString.stringEncoding(
-            for: data,
-            encodingOptions: [
-                .allowLossyKey: false,
-                .suggestedEncodingsKey: [
-                    String.Encoding.utf8.rawValue,
-                    String.Encoding.shiftJIS.rawValue,
-                    String.Encoding.japaneseEUC.rawValue,
-                    0x80000632, // GBK / GB18030
-                    String.Encoding.big5.rawValue,
-                    0x80000940, // EUC-KR
-                    String.Encoding.isoLatin1.rawValue,
-                    String.Encoding.windowsCP1252.rawValue,
-                ] as [UInt]
-            ],
-            convertedString: nil,
-            usedLossyConversion: &usedLossyConversion
-        )
-        if detectedEncoding != 0, !usedLossyConversion.boolValue,
-           let text = String(data: data, encoding: String.Encoding(rawValue: detectedEncoding)) {
-            return LoadedTextFile(
-                text: text,
-                encoding: String.Encoding(rawValue: detectedEncoding),
-                lineEnding: LineEnding.detect(in: text),
-                hasByteOrderMark: false
-            )
+        // Single-byte decoders accept most GBK byte sequences as mojibake.
+        // Require a statistical match and a lossless round trip before overriding Western defaults.
+        if !data.hasByteOrderMark {
+            if let encoding = LegacyEncodingDetector.suggestedEncoding(for: data),
+               LegacyEncodingDetector.cjk.contains(encoding),
+               let file = load(encoding), file.text.data(using: encoding) == data {
+                return file
+            }
+            for encoding in LegacyEncodingDetector.western {
+                if let file = load(encoding) { return file }
+            }
         }
 
         throw ReadError.unsupportedEncoding

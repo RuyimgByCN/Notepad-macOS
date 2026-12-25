@@ -813,40 +813,16 @@ public enum LargeFileLoader {
 
     private static func detectLegacyEncoding(inSample sample: Data, isTruncatedSample: Bool) -> String.Encoding {
         let alignedSample = boundaryAlignedSample(sample, isTruncatedSample: isTruncatedSample)
-        let cjkEncodings: [UInt] = [
-            String.Encoding.gbkEncoding.rawValue,
-            String.Encoding.big5.rawValue,
-            String.Encoding.shiftJIS.rawValue,
-            String.Encoding.japaneseEUC.rawValue,
-            String.Encoding.EUC_KR.rawValue,
-            String.Encoding.windowsCP949Encoding.rawValue,
-        ]
-        let latinEncodings: [UInt] = [
-            String.Encoding.windowsCP1252.rawValue,
-            String.Encoding.isoLatin1.rawValue,
-            String.Encoding.macOSRoman.rawValue,
-        ]
-
         // Prefer CJK detection via ICU/Foundation statistical recognizer before falling back to Latin.
         for trim in 0...(isTruncatedSample ? 3 : 0) {
             let candidateData = trim == 0 ? alignedSample : alignedSample.dropLast(min(trim, alignedSample.count))
             guard !candidateData.isEmpty else { continue }
-            var usedLossy: ObjCBool = false
-            let detected = NSString.stringEncoding(
-                for: candidateData,
-                encodingOptions: [
-                    .allowLossyKey: false,
-                    .suggestedEncodingsKey: cjkEncodings + latinEncodings,
-                ],
-                convertedString: nil,
-                usedLossyConversion: &usedLossy
-            )
-            if detected != 0, !usedLossy.boolValue {
-                return String.Encoding(rawValue: detected)
+            if let detected = LegacyEncodingDetector.suggestedEncoding(for: candidateData) {
+                return detected
             }
         }
 
-        for encoding in [String.Encoding.gbkEncoding, .big5, .shiftJIS, .japaneseEUC, .EUC_KR, .windowsCP949Encoding] {
+        for encoding in LegacyEncodingDetector.cjk {
             for trim in 0...(isTruncatedSample ? 3 : 0) {
                 let candidateData = trim == 0 ? alignedSample : alignedSample.dropLast(min(trim, alignedSample.count))
                 guard !candidateData.isEmpty else { continue }
@@ -856,7 +832,7 @@ public enum LargeFileLoader {
             }
         }
 
-        for encoding in [String.Encoding.windowsCP1252, .isoLatin1, .macOSRoman] {
+        for encoding in LegacyEncodingDetector.western {
             if String(data: sample, encoding: encoding) != nil {
                 return encoding
             }
