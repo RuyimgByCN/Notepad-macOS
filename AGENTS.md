@@ -1,18 +1,20 @@
-# NotepadMac — Codex 项目指南
+# NotepadMac 项目开发指南
 
 Notepad++ 的原生 macOS 移植版。Swift 6.0 / AppKit,通过 C/C++ 桥接调用
 Lexilla(语法高亮)与 Boost regex,并复用上游 Notepad++ 的部分源码。
+
+开发、审查和交付时遵循[项目规范](docs/PROJECT_STANDARDS.md)，按影响范围执行检查。
+性能指标和测量方法见[性能规范](docs/performance/README.md)。
 
 ## 不可违反的规则
 
 ### 1. 版本号必须跟随上游
 
-- 发版 tag `vX.Y.Z` **必须等于** `upstream/notepad-plus-plus/PowerEditor/src/resource.h`
-  中 `VERSION_PRODUCT_VALUE` 的值。
-- **禁止**随意追加小版本号(如把 `8.9.6` 改成 `8.9.6.5/6/7`)。这不是本项目
-  自己的语义化版本,而是对齐上游 Notepad++ 的版本号。
-- 版本提取逻辑见 `.github/workflows/release.yml` 的 `Extract version from upstream` 步骤。
-- 发版前请用 `/release-version` 技能校验 tag 与 resource.h 一致。
+- 标签去掉前缀 `v` 后必须与 `upstream/notepad-plus-plus/PowerEditor/src/resource.h` 中的
+  `VERSION_PRODUCT_VALUE` 完全一致，保留上游实际段数，禁止自行增减版本号。
+- [发布工作流](.github/workflows/release.yml) 的 `Extract version from release tag` 只读取标签。
+  发版前核对上游 HEAD 与 `NPP_COMMIT`，使用 `/release-version` 校验。
+  命令行可执行 `bash .agents/skills/release-version/check-version.sh "$tag"`。
 
 ### 2. `upstream/` 目录的处理
 
@@ -29,19 +31,32 @@ Lexilla(语法高亮)与 Boost regex,并复用上游 Notepad++ 的部分源码�
 
 ```bash
 scripts/build-scintilla-framework.sh   # 1. Scintilla 框架
-scripts/build-lexilla-dylib.sh         # 2. Lexilla 动态库(通用二进制 arm64+x86_64)
+scripts/build-lexilla-dylib.sh         # 2. Lexilla 库，发布时检查两种架构
 scripts/package-macos.sh               # 3. 打包 .app + DMG
 ```
 
-打包脚本 `scripts/package-macos.sh` 体量很大(20K+)且历史上多次出现违规
-(可执行位、命名、签名、版本来源),改动后请用 `/` 调用 packaging-verifier
-subagent 跑 `verify-package.sh` / `smoke-packaged-app.sh` 验证。
+修改打包脚本、签名或发布配置后，必须验证实际 DMG。支持 `packaging-verifier` 的工具应调用它，其他工具直接执行下列检查。
+检查可执行位、命名、版本、签名和架构，按[项目规范第 6 节](docs/PROJECT_STANDARDS.md)运行包验证及启动测试。
 
 ### 4. 发版流程
 
-- 打 `vX.Y.Z` tag 并 push → 触发 `release.yml` → 自动构建 DMG + 生成 SHA-256 + 创建 GitHub Release。
+- 经授权推送与上游一致的版本标签 → 触发 `release.yml` → 自动构建 DMG + 生成 SHA-256 + 创建 GitHub Release。
 - release notes 由 `git log` 自动生成,**请遵循 Conventional Commits**(如 `fix:`, `feat:`,
   `docs:`),以免发版说明杂乱。
+
+### 5. 新功能和每次提交都要留下性能记录，禁止性能退化
+
+- 遵循 [性能规范](docs/performance/README.md)。开发前确定受影响的场景、指标和上次通过的基线。
+- 新功能同步增加可复现的性能测试和首份基线，验证对已有路径的影响。每次提交都要留下对比记录；无运行时影响也要说明理由。
+- 同条件逐项比较，耗时、内存和 CPU 用量不得增加，吞吐量不得降低。缺少证据、结果不可比或任一指标退化时，不得提交、合并或发布。
+- 涉及打开文件、编码或编辑器初始化时，运行 `python3 scripts/check-gbk-performance.py`。不得放宽阈值或用较慢结果覆盖基线。
+
+### 6. 交付前检查
+
+- 修复缺陷先复现并补回归测试。对齐上游时记录源码依据和行为验证，更新 [PARITY_PLAN.md](PARITY_PLAN.md)。
+- 保护文件原始编码、未保存内容和会话。测试使用隔离数据，安装前备份，遇到未保存提示由用户决定。
+- 运行时变更核对构建及三组测试完成汇总，披露首次失败、复跑和未验证项。检查 Git 差异，保留无关修改。
+- 按用户授权区分提交、推送、安装和发布。同版替换保留回滚副本，发布后重新下载核验。
 
 ## 项目结构
 
@@ -51,8 +66,9 @@ Sources/
   CBoostRegexBridge/     Boost regex 的 C 桥接
   NotepadMacCore/        核心:偏好、搜索、语法、插件(AppPreferences.swift 等)
   NotepadMac/            可执行入口:窗口、菜单、UI 交互
-Tests/                   XCTest 测试(69 个测试文件)
-patches/lexilla/         需注入 upstream 树的补丁
+Tests/                   核心和应用测试（XCTest、Swift Testing）
+patches/lexilla/         构建副本使用的 Lexilla 补丁
+patches/scintilla/       构建副本使用的 Scintilla 补丁
 scripts/                 构建/打包/验证脚本
 upstream/                上游参考源码(gitignore,本地副本)
 .github/workflows/release.yml   发版 CI
@@ -70,4 +86,4 @@ swift run                    # 运行 app
 ## 编码约定
 
 - 偏好模块化,避免巨型文件(注意:`AppPreferences.swift` 已偏大,新增功能优先考虑拆分到独立文件)。
-- 回复用户请使用简体中文(继承全局规则)。
+- 默认使用简体中文回复用户。

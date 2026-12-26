@@ -84,6 +84,8 @@ by the Notepad++ trademark holders.
 
 ## Build and Test
 
+Before contributing, review the [project standards](docs/PROJECT_STANDARDS.md) and [performance requirements](docs/performance/README.md) (in Chinese).
+
 ```bash
 scripts/build-scintilla-framework.sh
 scripts/build-lexilla-dylib.sh
@@ -414,7 +416,7 @@ adapter is thin:
 Contributions are welcome. For build instructions and the rules this project
 follows (version numbers must match upstream Notepad++, the `upstream/` tree is
 `.gitignore`d and re-cloned by CI, and the build-order constraints), please read
-[CLAUDE.md](CLAUDE.md) and [PARITY_PLAN.md](PARITY_PLAN.md) before opening a pull
+[AGENTS.md](AGENTS.md) and [PARITY_PLAN.md](PARITY_PLAN.md) before opening a pull
 request.
 
 Please follow the [Conventional Commits](https://www.conventionalcommits.org/)

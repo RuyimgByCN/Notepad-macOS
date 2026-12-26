@@ -10,7 +10,7 @@ disable-model-invocation: true
 `VERSION_PRODUCT_VALUE`（`PowerEditor/src/resource.h`）一致。
 
 本项目的版本号**不是**自己的语义化版本，而是对齐上游 Notepad++ 的版本号
-（见 `CLAUDE.md` 第 1 条规则）。禁止在上游版本号后自行追加小版本号
+（见 `AGENTS.md` 第 1 条规则）。禁止在上游版本号后自行追加小版本号
 （如把 `8.9.6` 改成 `8.9.6.5`）。
 
 ## 用法

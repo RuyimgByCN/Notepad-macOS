@@ -1,7 +1,7 @@
 #!/bin/bash
 # PostToolUse hook: after editing the packaging script, remind to verify.
 # scripts/package-macos.sh has a history of shipping violations (missing exec
-# bits, DMG naming, hard-coded versions, signing config) — see CLAUDE.md.
+# bits, DMG naming, hard-coded versions, signing config) — see AGENTS.md.
 set -euo pipefail
 
 input=$(cat)

@@ -75,6 +75,8 @@ function-list XML、主题 XML、chameleon 图标）均为上游项目的 GPL-3.
 
 ## 构建与测试
 
+参与开发前请查看[项目规范](docs/PROJECT_STANDARDS.md)和[性能规范](docs/performance/README.md)。
+
 ```bash
 scripts/build-scintilla-framework.sh
 scripts/build-lexilla-dylib.sh
@@ -344,7 +346,7 @@ Plugin Admin 提供活动编辑器的文件支持文档 URL；无标题文档和
 
 欢迎贡献。关于构建说明和本项目遵循的规则（版本号必须与上游 Notepad++ 一致、
 `upstream/` 树已加入 `.gitignore` 并由 CI 重新 clone、构建顺序限制），请在提交
-Pull Request 前阅读 [CLAUDE.md](CLAUDE.md) 和 [PARITY_PLAN.md](PARITY_PLAN.md)。
+Pull Request 前阅读 [AGENTS.md](AGENTS.md) 和 [PARITY_PLAN.md](PARITY_PLAN.md)。
 
 请遵循 [Conventional Commits](https://www.conventionalcommits.org/) 格式
 （`feat:`、`fix:`、`docs:` …），以便从提交日志生成清晰的发布说明。
