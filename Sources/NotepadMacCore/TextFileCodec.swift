@@ -456,6 +456,34 @@ enum LegacyEncodingDetector {
     ]
     static let western: [String.Encoding] = [.windowsCP1252, .isoLatin1, .macOSRoman]
 
+    // Foundation tries multiple decoders in parallel. Bound the work on the editor thread.
+    static let sampleLimit = 8 * 1024
+
+    static func detectionSample(in data: Data) -> Data {
+        guard data.count > sampleLimit else { return data }
+        // Skip ASCII-only headers. The first high byte starts a new character.
+        let start = data.withUnsafeBytes { $0.firstIndex { $0 >= 0x80 } } ?? 0
+        let sample = data.dropFirst(start).prefix(sampleLimit)
+        guard sample.endIndex < data.endIndex else { return sample }
+        // Bytes below 0x30 cannot be continuation bytes in the supported CJK encodings.
+        if let boundary = sample.suffix(sampleLimit / 2).lastIndex(where: { $0 < 0x30 }) {
+            return sample[...boundary]
+        }
+        return sample
+    }
+
+    static func cjkEncoding(for data: Data) -> String.Encoding? {
+        let sample = detectionSample(in: data)
+        // A continuous line may end the sample inside a 2- or 4-byte character.
+        let maySplit = sample.endIndex < data.endIndex && sample.last.map { $0 >= 0x30 } == true
+        for trim in 0...(maySplit ? 3 : 0) {
+            if let encoding = suggestedEncoding(for: sample.dropLast(trim)), cjk.contains(encoding) {
+                return encoding
+            }
+        }
+        return nil
+    }
+
     static func suggestedEncoding(for data: Data) -> String.Encoding? {
         var lossy: ObjCBool = false
         let detected = NSString.stringEncoding(
@@ -562,35 +590,10 @@ public enum TextFileCodec {
         }
     }
 
-    /// Read a file with optional ANSI-as-UTF8 reinterpretation.
-    /// When `openAnsiAsUtf8` is true and the detected encoding is a legacy single-byte
-    /// encoding (not UTF-8/UTF-16), try to re-decode as UTF-8 first.
     public static func read(_ url: URL, openAnsiAsUtf8: Bool = false) throws -> LoadedTextFile {
-        let result = try read(url)
-
-        if openAnsiAsUtf8 {
-            // If the detected encoding is not UTF-8 or UTF-16, try UTF-8 reinterpretation.
-            // This matches upstream's "openAnsiAsUTF8" semantics:
-            // ANSI/Windows-CP files that are actually UTF-8 should be re-read as UTF-8.
-            let isUnicode = result.encoding == .utf8
-                || result.encoding == .utf16
-                || result.encoding == .utf16LittleEndian
-                || result.encoding == .utf16BigEndian
-
-            if !isUnicode {
-                let data = try Data(contentsOf: url, options: .mappedIfSafe)
-                if let utf8Text = String(data: data, encoding: .utf8) {
-                    return LoadedTextFile(
-                        text: utf8Text,
-                        encoding: .utf8,
-                        lineEnding: LineEnding.detect(in: utf8Text),
-                        hasByteOrderMark: data.hasUTF8ByteOrderMark
-                    )
-                }
-            }
-        }
-
-        return result
+        // The automatic path already tries UTF-8 before any legacy encoding.
+        // Re-reading the same bytes cannot make a failed UTF-8 decode succeed.
+        try read(url)
     }
 
     public static func read(_ url: URL) throws -> LoadedTextFile {
@@ -608,8 +611,15 @@ public enum TextFileCodec {
             candidates = [.utf8]
         }
 
-        func load(_ encoding: String.Encoding) -> LoadedTextFile? {
-            guard let text = String(data: data, encoding: encoding) else { return nil }
+        func load(_ encoding: String.Encoding, verifyRoundTrip: Bool = false) -> LoadedTextFile? {
+            guard var text = String(data: data, encoding: encoding) else { return nil }
+            if verifyRoundTrip {
+                guard text.data(using: encoding) == data else { return nil }
+                // Transcode the bridged UTF-16 string in bulk once for line scanning and Scintilla.
+                if !text.isContiguousUTF8, let utf8 = text.data(using: .utf8) {
+                    text = String(decoding: utf8, as: UTF8.self)
+                }
+            }
             return LoadedTextFile(
                 text: text,
                 encoding: encoding,
@@ -625,9 +635,8 @@ public enum TextFileCodec {
         // Single-byte decoders accept most GBK byte sequences as mojibake.
         // Require a statistical match and a lossless round trip before overriding Western defaults.
         if !data.hasByteOrderMark {
-            if let encoding = LegacyEncodingDetector.suggestedEncoding(for: data),
-               LegacyEncodingDetector.cjk.contains(encoding),
-               let file = load(encoding), file.text.data(using: encoding) == data {
+            if let encoding = LegacyEncodingDetector.cjkEncoding(for: data),
+               let file = load(encoding, verifyRoundTrip: true) {
                 return file
             }
             for encoding in LegacyEncodingDetector.western {

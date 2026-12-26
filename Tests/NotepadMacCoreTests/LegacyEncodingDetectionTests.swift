@@ -45,3 +45,39 @@ import Testing
         #expect(try Data(contentsOf: url) == bytes)
     }
 }
+
+@Test func legacyDetectionBoundsSampleAndValidatesTheEntireFile() throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).txt")
+    defer { try? FileManager.default.removeItem(at: url) }
+    let header = String(repeating: "ASCII header\r\n", count: 2048)
+    let body = String(repeating: "第一章中文小说。", count: 1024)
+    let text = header + body + "\r\n尾声"
+    var data = try #require(text.data(using: .gbkEncoding))
+    let sample = LegacyEncodingDetector.detectionSample(in: data)
+    #expect(sample.count <= 8192)
+    #expect(sample.first == body.data(using: .gbkEncoding)?.first)
+    try data.write(to: url)
+    let file = try TextFileCodec.read(url, openAnsiAsUtf8: true)
+    #expect(file.encoding == .gbkEncoding)
+    #expect(file.text == text)
+    #expect(file.lineEnding == .crlf)
+
+    // A valid prefix must not silently mask a truncated character beyond the sample.
+    data.append(0x81)
+    try data.write(to: url)
+    #expect(try TextFileCodec.read(url).encoding != .gbkEncoding)
+}
+
+@Test func legacyDetectionHandlesSplitGB18030Characters() throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).txt")
+    defer { try? FileManager.default.removeItem(at: url) }
+    for split in 1...3 {
+        let prefix = String(repeating: "中", count: (LegacyEncodingDetector.sampleLimit - split) / 2)
+        let text = prefix + (split == 2 ? "" : "A") + "𠮷" + String(repeating: "中文小说", count: 1024)
+        let data = try #require(text.data(using: .gbkEncoding))
+        try data.write(to: url)
+        let file = try TextFileCodec.read(url)
+        #expect(file.encoding == .gbkEncoding)
+        #expect(file.text == text)
+    }
+}
